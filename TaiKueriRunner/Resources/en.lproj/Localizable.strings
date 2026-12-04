@@ -25,10 +25,16 @@
 "%@人" = "%@ people";
 "%@件" = "%@";
 "%@件の不完全または不正な記録を除外しました。ファイルから確認できます。" = "Excluded %@ incomplete or invalid records. You can check them in the file browser.";
+"%@件の項目を削除します。元に戻せません。" = "Delete %@ items. This cannot be undone.";
+"%@件を削除" = "Delete %@";
+"%@件を削除した後、%@で失敗しました。\n%@" = "Deleted %@, then failed at %@.\n%@";
+"%@件を削除した後、%@で失敗しました。\n%@\nバックアップは設定で無効です。" = "Deleted %@, then failed at %@.\n%@\nBackups are disabled in Settings.";
+"%@件を選択中" = "%@ selected";
 "%@件を選択中。削除しても元のファイルは変更されません。" = "%@ selected. Deleting backups does not change the original files.";
 "%@件（%@）を削除しました。" = "Deleted %@ (%@).";
 "%@件（%@）を削除しました。%@件は削除できませんでした。" = "Deleted %@ (%@). Could not delete %@.";
 "%@完了。バックアップ: %@" = "%@ complete. Backup: %@";
+"%@完了。バックアップは設定で無効です。" = "%@ complete. Backups are disabled in Settings.";
 "%@秒" = "%@ sec";
 "%@項目" = "%@ items";
 ".passthmまたは同じ形式の.zipを選択してください。" = "Select a .passthm file or a .zip in the same format.";
@@ -595,10 +601,14 @@
 "バックアップの構成が記録と一致しません。" = "The backup contents do not match the record.";
 "バックアップの相対パスが不正です。" = "A backup relative path is invalid.";
 "バックアップはまだありません" = "No Backups Yet";
+"バックアップは無効です。ファイル操作を元に戻せません。壁紙・キーパッドなど専用機能のバックアップは引き続き作成されます。" = "Backups are disabled. File operations cannot be undone. Dedicated features such as wallpapers and keypads still create backups.";
+"バックアップは設定で無効です。" = "Backups are disabled in Settings.";
+"バックアップは設定で無効です。この操作は元に戻せません。" = "Backups are disabled in Settings. This operation cannot be undone.";
 "バックアップを%@件（%@）削除しました。" = "Deleted %@ backups (%@).";
 "バックアップを削除しますか？" = "Delete the backup?";
 "バックアップを復元" = "Restore Backup";
 "バックアップを準備できなかったため、壁紙は変更していません。\n%@\nバックアップ: %@" = "The wallpaper was not changed because the backup could not be prepared.\n%@\nBackup: %@";
+"バックアップを無効にしますか？" = "Disable backups?";
 "バックアップを読み込み中…" = "Loading backups…";
 "バックアップフォルダをファイルで開く" = "Open Backup Folder in Files";
 "バックアップ・元の画像を復元" = "Backup / Restore Original Images";
@@ -642,6 +652,8 @@
 "ファイルで開く" = "Open in Files";
 "ファイルに保存しました。" = "Saved to Files.";
 "ファイルのコピーを共有" = "Share a Copy of the File";
+"ファイルの削除・名前変更・保存などの前に、復元用のバックアップを自動作成します。壁紙・キーパッドなど専用機能のバックアップは常に作成されます。" = "Automatically creates a restore backup before deleting, renaming, or saving files. Dedicated features such as wallpapers and keypads always create backups.";
+"ファイルの削除・名前変更・保存を元に戻せなくなります。壁紙・キーパッドなど専用機能のバックアップは引き続き作成されます。" = "File deletions, renames, and saves can no longer be undone. Dedicated features such as wallpapers and keypads still create backups.";
 "ファイルの場所" = "File Location";
 "ファイルをインポート" = "Import File";
 "ファイルを表示できません" = "Cannot Display File";
@@ -754,7 +766,10 @@
 "ワイヤレス充電機能への対応情報です。対応ハードウェアが必要です。" = "Capability information for wireless charging. Supported hardware is required.";
 "・変更" = " · Changed";
 "一度に削除できるバックアップは5,000件までです。" = "Up to 5,000 backups can be deleted at once.";
+"一度に削除できる項目は10,000件までです。" = "You can delete up to 10,000 items at once.";
 "一括削除" = "Delete All";
+"一括削除の確認が無効です。" = "The bulk deletion confirmation is no longer valid.";
+"一括削除は専用の処理で実行します。" = "Bulk deletion runs through a dedicated operation.";
 "一時コピーのサイズ上限が不正です。" = "The temporary copy size limit is invalid.";
 "一時コピー中にファイルサイズが上限を超えました。" = "The file size exceeded the limit during the temporary copy.";
 "一時ファイル" = "Temporary Files";
@@ -910,9 +925,11 @@
 "削除" = "Delete";
 "削除するキャッシュはありませんでした。" = "There was no cache to delete.";
 "削除するバックアップを選択してください。" = "Select the backups to delete.";
+"削除する項目を選択してください。" = "Select items to delete.";
 "削除できるのは、このアプリで追加した壁紙だけです。" = "Only wallpapers added by this app can be deleted.";
 "削除中…" = "Deleting…";
 "削除前にバックアップします。保存済みのロック画面は変更しません。" = "A backup is made before deletion. Saved lock screens are not changed.";
+"削除対象が重複しています。" = "The deletion targets contain duplicates.";
 "削除設定のdefault_valueはtrue / falseで指定してください。" = "The delete setting's default_value must be true or false.";
 "前へ" = "Previous";
 "前回のLaunchServices DBを確認中…" = "Checking the previous LaunchServices DB…";
@@ -1023,6 +1040,8 @@
 "変更を適用" = "Apply Changes";
 "変更を適用していいですか?" = "Apply these changes?";
 "変更内容" = "Changes";
+"変更前のバックアップを作成" = "Create a backup before changes";
+"変更前の自動作成は設定で無効です。既存のバックアップは復元に使用できます。" = "Automatic backups before changes are disabled in Settings. Existing backups can still be used for restoration.";
 "外部ディスプレイのHDR" = "External Display HDR";
 "外部ディスプレイへのDisplayPort出力への対応を切り替えます。" = "Toggles support for DisplayPort output to an external display.";
 "外部出力のHDRへの対応情報です。接続経路とディスプレイにも依存します。" = "Capability information for HDR on external output. It also depends on the connection path and display.";
@@ -1191,6 +1210,7 @@
 "無効" = "Disabled";
 "無効なバックアップIDです。" = "Invalid backup ID.";
 "無効なファイル指定です。" = "Invalid file specification.";
+"無効にする" = "Disable";
 "焼き付き軽減への対応" = "Burn-In Mitigation Support";
 "焼き付き軽減処理への対応情報です。焼き付きの防止を保証しません。" = "Capability information for burn-in mitigation. It does not guarantee prevention of burn-in.";
 "物理メモリ" = "Physical Memory";
@@ -1230,6 +1250,7 @@
 "破棄して再読み込み" = "Discard and Reload";
 "破棄して閉じる" = "Discard and Close";
 "確認は無効または使用済みです。操作をやり直してください。" = "The confirmation is invalid or already used. Try the operation again.";
+"確認後に元データが変更されました。操作は実行しません。" = "The source changed after confirmation. Nothing was changed.";
 "確認後に操作対象の状態が変わりました。確認をやり直してください。" = "The target changed after confirmation. Confirm again.";
 "確認済み: %@キー / %@ファイル" = "Verified: %@ keys / %@ files";
 "種類" = "Type";
@@ -1331,6 +1352,7 @@
 "規制上のモデル番号" = "Regulatory Model Number";
 "規制情報に使うモデル番号のキャッシュです。認証や実機の仕様は変わりません。" = "Cache of the model number used for regulatory information. Certification and actual device specifications are unchanged.";
 "親ディレクトリへのアクセスは27系のみ" = "iOS 27 only for parent directory access";
+"親フォルダとその中の項目は同時に削除できません。" = "A folder and its contents cannot be deleted together.";
 "触覚のクリック感" = "Haptic Click Feedback";
 "触覚フィードバック" = "Haptic Feedback";
 "触覚フィードバックへの対応情報です。対応する振動部品が必要です。" = "Capability information for haptic feedback. Supported haptic hardware is required.";
@@ -1418,6 +1440,7 @@
 "選択したフォルダを開きました。" = "Opened the selected folder.";
 "選択した壁紙は設定によって削除されたか、必要なファイルが不足しています。設定または壁紙の選択を変更してください。" = "The selected wallpaper was removed by a setting, or required files are missing. Change the setting or the wallpaper selection.";
 "選択した壁紙を追加" = "Add Selected Wallpaper";
+"選択した項目を削除しますか？" = "Delete the selected items?";
 "選択後にZIPが変更されました。選び直してください。" = "The ZIP changed after selection. Select it again.";
 "選択解除" = "Deselect";
 "選択項目が不正です: %@" = "The selected item is invalid: %@";

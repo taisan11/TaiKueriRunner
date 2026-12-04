@@ -23,6 +23,9 @@ struct FileBrowserView: View {
     @State private var pickDirectory = false
     @State private var pickDirectoryAfterDismiss = false
     @State private var importFile = false
+    @State private var selecting = false
+    @State private var selection = Set<String>()
+    @State private var confirmDelete = false
 
     init(path: Binding<String>, title: String = L("ファイル")) {
         self._path = path
@@ -39,6 +42,14 @@ struct FileBrowserView: View {
 
     private var displayRequest: BrowserDisplayRequest {
         BrowserDisplayRequest(revision: browser.snapshotRevision, search: search, options: listingOptions)
+    }
+
+    private var selectedEntries: [FileEntry] {
+        browser.visibleEntries.filter { selection.contains($0.path) }
+    }
+
+    private var allVisibleSelected: Bool {
+        !browser.visibleEntries.isEmpty && Set(browser.visibleEntries.map(\.path)).isSubset(of: selection)
     }
 
     var body: some View {
@@ -93,16 +104,22 @@ struct FileBrowserView: View {
                 Section {
                     ForEach(browser.visibleEntries) { entry in
                         Button {
-                            if entry.isDirectory || entry.isSymbolicLink {
+                            if selecting {
+                                toggle(entry.path)
+                            } else if entry.isDirectory || entry.isSymbolicLink {
                                 if entry.isSymbolicLink { openLink(entry) } else { navigate(entry.path) }
                             } else { previewEntry = entry }
-                        } label: { fileRow(entry) }
+                        } label: {
+                            fileRow(entry, selected: selecting ? selection.contains(entry.path) : nil)
+                        }
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button("パスをコピー", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.path }
                             FileShareButton(entry: entry, selection: $shareEntry)
-                            Button("名前を変更", systemImage: "pencil") { nameInput = entry.name; renameEntry = entry }
-                            Button("削除", systemImage: "trash", role: .destructive) { requestWrite(.delete(path: entry.path)) }
+                            if !selecting {
+                                Button("名前を変更", systemImage: "pencil") { nameInput = entry.name; renameEntry = entry }
+                                Button("削除", systemImage: "trash", role: .destructive) { requestWrite(.delete(path: entry.path)) }
+                            }
                         }
                     }
                 }
@@ -110,7 +127,13 @@ struct FileBrowserView: View {
         }
         .navigationTitle(title)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "ファイル名で検索")
-        .onChange(of: path) { _, _ in search = "" }
+        .onChange(of: path) { _, _ in
+            search = ""
+            endSelection()
+        }
+        .onChange(of: browser.snapshotRevision) { _, _ in
+            if selecting { selection.formIntersection(Set(browser.entries.map(\.path))) }
+        }
         .refreshable { await reload() }
         .task(id: loadRequest) { await reload() }
         .task(id: displayRequest) { await browser.updateVisible(search: search, options: listingOptions) }
@@ -118,24 +141,43 @@ struct FileBrowserView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button("場所") { presentLocations() }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Section("表示") {
-                        Menu("並べ替え", systemImage: "arrow.up.arrow.down") {
-                            Picker("並べ替え", selection: $sortOrder) {
-                                ForEach(FileSortOrder.allCases) { order in Text(order.title).tag(order) }
-                            }.pickerStyle(.inline)
-                            Toggle("順序を反転", isOn: $sortReversed)
-                            Toggle("フォルダを先頭に", isOn: $foldersFirst)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if selecting {
+                    Button("削除", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        .disabled(selectedEntries.isEmpty || model.busy)
+                    Button("完了") { endSelection() }
+                } else {
+                    Menu {
+                        Section("表示") {
+                            Menu("並べ替え", systemImage: "arrow.up.arrow.down") {
+                                Picker("並べ替え", selection: $sortOrder) {
+                                    ForEach(FileSortOrder.allCases) { order in Text(order.title).tag(order) }
+                                }.pickerStyle(.inline)
+                                Toggle("順序を反転", isOn: $sortReversed)
+                                Toggle("フォルダを先頭に", isOn: $foldersFirst)
+                            }
+                            Button("再読み込み", systemImage: "arrow.clockwise") { model.browserRevision += 1 }
+                            Toggle("隠しファイルを表示", isOn: $showHidden)
+                            Button("現在のパスをコピー", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
                         }
-                        Button("再読み込み", systemImage: "arrow.clockwise") { model.browserRevision += 1 }
-                        Toggle("隠しファイルを表示", isOn: $showHidden)
-                        Button("現在のパスをコピー", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+                        Button("選択", systemImage: "checkmark.circle") { startSelection() }
+                            .disabled(browser.visibleEntries.isEmpty)
+                        Button("新規フォルダ", systemImage: "folder.badge.plus") { nameInput = ""; folderPrompt = true }
+                        Button("ファイルをインポート", systemImage: "square.and.arrow.down") { importFile = true }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("ファイル操作メニュー")
+                }
+            }
+            if selecting {
+                ToolbarItem(placement: .bottomBar) {
+                    HStack {
+                        Button(allVisibleSelected ? L("選択解除") : L("全選択")) { toggleAllVisible() }
+                            .disabled(browser.visibleEntries.isEmpty || model.busy)
+                        Spacer()
+                        Text(L("\(String(describing: selectedEntries.count))件を選択中"))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Button("新規フォルダ", systemImage: "folder.badge.plus") { nameInput = ""; folderPrompt = true }
-                    Button("ファイルをインポート", systemImage: "square.and.arrow.down") { importFile = true }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("ファイル操作メニュー")
+                }
             }
         }
         .sheet(isPresented: $showLocations, onDismiss: {
@@ -161,6 +203,17 @@ struct FileBrowserView: View {
                 renameEntry = nil
             }
             Button("キャンセル", role: .cancel) { renameEntry = nil }
+        }
+        .alert("選択した項目を削除しますか？", isPresented: $confirmDelete) {
+            Button("削除", role: .destructive) {
+                let paths = selectedEntries.map(\.path)
+                guard !paths.isEmpty else { return }
+                endSelection()
+                requestWrite(.deleteMany(paths: paths))
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text(L("\(String(describing: selectedEntries.count))件の項目を削除します。元に戻せません。"))
         }
         .fileWriteConfirmation(request: $writeRequest)
         .sheet(item: $shareEntry) { FileShareView(entry: $0) }
@@ -225,8 +278,13 @@ struct FileBrowserView: View {
         }
     }
 
-    private func fileRow(_ entry: FileEntry) -> some View {
+    private func fileRow(_ entry: FileEntry, selected: Bool? = nil) -> some View {
         HStack(spacing: 12) {
+            if let selected {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            }
             Image(systemName: entry.icon).font(.title3).foregroundStyle(entry.isDirectory ? .teal : .secondary).frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.name).foregroundStyle(.primary).lineLimit(2)
@@ -234,7 +292,9 @@ struct FileBrowserView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            if selected == nil {
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
         }.padding(.vertical, 3)
     }
 
@@ -254,6 +314,25 @@ struct FileBrowserView: View {
     private func navigate(_ destination: String) {
         if path == destination { model.browserRevision += 1 }
         else { path = destination }
+    }
+
+    private func startSelection() {
+        selection.removeAll()
+        selecting = true
+    }
+
+    private func toggle(_ path: String) {
+        if selection.contains(path) { selection.remove(path) } else { selection.insert(path) }
+    }
+
+    private func toggleAllVisible() {
+        let paths = Set(browser.visibleEntries.map(\.path))
+        if paths.isSubset(of: selection) { selection.subtract(paths) } else { selection.formUnion(paths) }
+    }
+
+    private func endSelection() {
+        selecting = false
+        selection.removeAll()
     }
 
     private func openLink(_ entry: FileEntry) {

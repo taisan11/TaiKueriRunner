@@ -144,7 +144,11 @@ final class AppModel {
     }
 
     func didWrite(_ receipt: FileWriteReceipt) {
-        log(L("\(String(describing: receipt.title))完了。バックアップ: \(String(describing: receipt.backupDirectory.path))"))
+        if let backupDirectory = receipt.backupDirectory {
+            log(L("\(String(describing: receipt.title))完了。バックアップ: \(String(describing: backupDirectory.path))"))
+        } else {
+            log(L("\(String(describing: receipt.title))完了。バックアップは設定で無効です。"))
+        }
         browserRevision += 1
         fileWriteRevision += 1
     }

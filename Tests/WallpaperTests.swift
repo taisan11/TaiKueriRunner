@@ -167,7 +167,7 @@ final class WallpaperTests: XCTestCase {
             let request = try await manager.prepareWrite(operation)
             let receipt = try await manager.commitWrite(request, userConsented: true)
             XCTAssertEqual(try Data(contentsOf: path), updated)
-            XCTAssertEqual(try Data(contentsOf: receipt.backupDirectory.appendingPathComponent("original")), original)
+            XCTAssertEqual(try Data(contentsOf: receipt.backupDirectory!.appendingPathComponent("original")), original)
         }
     }
 

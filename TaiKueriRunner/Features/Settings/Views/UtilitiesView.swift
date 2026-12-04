@@ -2,6 +2,15 @@ import SwiftUI
 
 struct UtilitiesView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(BackupSettings.enabledKey) private var backupsEnabled = true
+    @State private var confirmDisableBackups = false
+
+    private var backupsBinding: Binding<Bool> {
+        Binding(get: { backupsEnabled }, set: { enabled in
+            if enabled { backupsEnabled = true }
+            else { confirmDisableBackups = true }
+        })
+    }
 
     var body: some View {
         Form {
@@ -22,9 +31,18 @@ struct UtilitiesView: View {
                     Label("このアプリについて", systemImage: "info.circle")
                 }
             } header: { Text("アプリの情報") }
-            Section("ストレージ") {
+            Section {
                 NavigationLink { CacheCleanupView() } label: { Label("キャッシュの整理", systemImage: "internaldrive") }
                 NavigationLink { BackupsView() } label: { Label("バックアップと復元", systemImage: "externaldrive.badge.timemachine") }
+                Toggle(isOn: backupsBinding) {
+                    Label("変更前のバックアップを作成", systemImage: "externaldrive.badge.checkmark")
+                }
+            } header: {
+                Text("ストレージ")
+            } footer: {
+                Text(backupsEnabled
+                     ? L("ファイルの削除・名前変更・保存などの前に、復元用のバックアップを自動作成します。壁紙・キーパッドなど専用機能のバックアップは常に作成されます。")
+                     : L("バックアップは無効です。ファイル操作を元に戻せません。壁紙・キーパッドなど専用機能のバックアップは引き続き作成されます。"))
             }
             Section {
                 NavigationLink { RuntimeDetailsView() } label: { Label("実行環境とセットアップ", systemImage: "iphone") }
@@ -44,6 +62,12 @@ struct UtilitiesView: View {
             } header: { Text("端末操作") }
         }
         .navigationTitle("設定")
+        .alert("バックアップを無効にしますか？", isPresented: $confirmDisableBackups) {
+            Button("無効にする", role: .destructive) { backupsEnabled = false }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("ファイルの削除・名前変更・保存を元に戻せなくなります。壁紙・キーパッドなど専用機能のバックアップは引き続き作成されます。")
+        }
         .disabled(model.busy)
     }
 

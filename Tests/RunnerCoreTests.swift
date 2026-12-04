@@ -91,7 +91,7 @@ final class RunnerCoreTests: XCTestCase {
         let inode = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber
         let service = FileAccessManager(backupRoot: directory.appendingPathComponent("Backups"))
         let receipt = try await commit(.saveText(path: file.path, text: "短い", original: "original"), using: service)
-        XCTAssertEqual(try String(contentsOf: receipt.backupDirectory.appendingPathComponent("original"), encoding: .utf8), "original")
+        XCTAssertEqual(try String(contentsOf: receipt.backupDirectory!.appendingPathComponent("original"), encoding: .utf8), "original")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "短い")
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber, inode)
         do { _ = try await commit(.saveText(path: file.path, text: "overwrite", original: "original"), using: service); XCTFail("External edit was overwritten") } catch {}

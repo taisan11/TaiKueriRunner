@@ -29,6 +29,7 @@ Currently implemented features:
 - Dedicated LINE viewer
 - Browse apps and App Groups
 - View various files (dedicated viewers are available for SQLite and plist)
+- Bulk-delete files and optionally disable change backups in Settings
 
 ## Installation
 

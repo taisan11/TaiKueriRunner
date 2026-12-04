@@ -23,15 +23,18 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
     private let previewLimit = 1_048_576
     private var stagedPreviewDirectories = Set<URL>()
     private var preferredAlternateFlags: Bool?
+    private let backupsEnabled: @Sendable () -> Bool
 
     init(backupRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("TaiKueriRunner/Backups", isDirectory: true), accessBackend: SandboxAccessBackend? = nil,
          temporaryRoot: URL = FileManager.default.temporaryDirectory,
-         cachesRoot: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]) {
+         cachesRoot: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0],
+         backupsEnabled: @escaping @Sendable () -> Bool = { BackupSettings.isEnabled }) {
         self.backupRoot = backupRoot
         self.temporaryRoot = temporaryRoot
         self.cachesRoot = cachesRoot
         self.testAccess = accessBackend
+        self.backupsEnabled = backupsEnabled
     }
 
     private var activeStagingDirectories: Set<URL> {
@@ -694,17 +697,45 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
 
     func prepareWrite(_ operation: FileWriteOperation) throws -> FileWriteRequest {
         if case .replaceKeypad = operation { throw RunnerError(localized: "キーパッドの変更は専用画面から確認してください。") }
+        if case let .deleteMany(paths) = operation { return try prepareBatchDelete(paths) }
         let (source, destination) = try writePaths(operation)
         let store = FileBackupStore(root: backupRoot)
         if let source { try store.protect(source) }
         if let destination { try store.protect(destination) }
         if case .rename = operation, source == destination { throw RunnerError(localized: "別の名前を指定してください。") }
-        let details: String?
+        var details: String?
         if case .restoreBackup(let id) = operation { details = try store.record(id: id).restorationNote + "\n" + L("バックアップID: \(String(describing: id))") }
-        else { details = nil }
+        if !backupsEnabled() {
+            details = [details, L("バックアップは設定で無効です。この操作は元に戻せません。")].compactMap { $0 }.joined(separator: "\n")
+        }
         let request = FileWriteRequest(id: UUID(), title: operation.title, sourcePath: source?.path, destinationPath: destination?.path, details: details)
         pendingWrites[request.id] = operation
         return request
+    }
+
+    private func prepareBatchDelete(_ paths: [String]) throws -> FileWriteRequest {
+        let urls = try validatedBatchDeleteURLs(paths)
+        var details = L("\(String(describing: urls.count))件の項目を削除します。元に戻せません。")
+        if !backupsEnabled() {
+            details += "\n" + L("バックアップは設定で無効です。この操作は元に戻せません。")
+        }
+        let request = FileWriteRequest(id: UUID(), title: L("一括削除"), sourcePath: nil, destinationPath: nil, details: details)
+        pendingWrites[request.id] = .deleteMany(paths: urls.map(\.path))
+        return request
+    }
+
+    private func validatedBatchDeleteURLs(_ paths: [String]) throws -> [URL] {
+        guard !paths.isEmpty else { throw RunnerError(localized: "削除する項目を選択してください。") }
+        guard paths.count <= 10_000 else { throw RunnerError(localized: "一度に削除できる項目は10,000件までです。") }
+        let store = FileBackupStore(root: backupRoot)
+        let urls = try paths.map { URL(fileURLWithPath: try FileRules.canonical($0)) }
+        guard Set(urls.map(\.path)).count == urls.count else { throw RunnerError(localized: "削除対象が重複しています。") }
+        for url in urls { try store.protect(url) }
+        let sorted = urls.map(\.path).sorted()
+        for (parent, child) in zip(sorted, sorted.dropFirst()) where child.hasPrefix(parent + "/") {
+            throw RunnerError(localized: "親フォルダとその中の項目は同時に削除できません。")
+        }
+        return urls
     }
 
     func cancelWrite(_ request: FileWriteRequest) {
@@ -1081,6 +1112,12 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         }
         guard userConsented else { throw RunnerError(localized: "操作ごとのユーザー同意が必要です。") }
         try Task.checkCancellation()
+        if case let .deleteMany(paths) = operation {
+            guard request.sourcePath == nil, request.destinationPath == nil else {
+                throw RunnerError(localized: "確認後に操作対象の状態が変わりました。確認をやり直してください。")
+            }
+            return try performBatchDelete(paths)
+        }
         let (source, destination) = try writePaths(operation)
         if let removal = wallpaperChange?.removal { try validateManagedWallpaper(removal) }
         if case .addWallpaper(_, let directory) = operation {
@@ -1157,23 +1194,47 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
             }
             restorationRecord = record
         } else { restorationRecord = nil }
-        // Nothing below this line runs unless a complete persistent backup exists.
-        let backup: FileBackupStore.Backup
-        if let source {
-            let directory = try FileBackupStore.Snapshot(path: source.path).isDirectory
-            backup = try withReadAccess(path: source.path, directory: directory) {
-                try store.prepare(operation: operation, source: source, destination: destination, wallpaper: wallpaperMetadata)
+        // With backups enabled, nothing below runs unless a complete persistent
+        // backup exists. With backups disabled, keep the same path checks and
+        // change detection but skip the backup payload and history record.
+        let useBackups = backupsEnabled()
+        let backup: FileBackupStore.Backup?
+        let original: [String: FileBackupStore.Snapshot]
+        if useBackups {
+            if let source {
+                let directory = try FileBackupStore.Snapshot(path: source.path).isDirectory
+                let prepared = try withReadAccess(path: source.path, directory: directory) {
+                    try store.prepare(operation: operation, source: source, destination: destination, wallpaper: wallpaperMetadata)
+                }
+                backup = prepared
+                original = prepared.snapshot
+            } else {
+                let prepared = try store.prepare(operation: operation, source: nil, destination: destination, wallpaper: wallpaperMetadata)
+                backup = prepared
+                original = prepared.snapshot
             }
-        } else { backup = try store.prepare(operation: operation, source: nil, destination: destination, wallpaper: wallpaperMetadata) }
+        } else {
+            backup = nil
+            if let source {
+                original = try withReadAccess(path: source.path) {
+                    [".": try FileBackupStore.Snapshot(path: source.path)]
+                }
+            } else { original = [:] }
+        }
         do {
             try Task.checkCancellation()
-            if let source, try store.snapshot(source) != backup.snapshot { throw RunnerError(localized: "バックアップ後に元データが変更されました。操作は実行しません。") }
+            if useBackups {
+                if let source, try store.snapshot(source) != original { throw RunnerError(localized: "バックアップ後に元データが変更されました。操作は実行しません。") }
+            } else if let source, let expected = original["."] {
+                let current = try withReadAccess(path: source.path) { try FileBackupStore.Snapshot(path: source.path) }
+                guard current == expected else { throw RunnerError(localized: "確認後に元データが変更されました。操作は実行しません。") }
+            }
             if let destination, destination != source { try requireAbsent(destination) }
             switch operation {
-            case let .saveText(_, text, original):
-                try saveBackedUpData(path: source!.path, data: Data(text.utf8), original: Data(original.utf8), snapshot: backup.snapshot["."]!)
-            case let .savePropertyList(_, data, original):
-                try saveBackedUpData(path: source!.path, data: data, original: original, snapshot: backup.snapshot["."]!)
+            case let .saveText(_, text, originalText):
+                try saveBackedUpData(path: source!.path, data: Data(text.utf8), original: Data(originalText.utf8), snapshot: original["."]!)
+            case let .savePropertyList(_, data, originalData):
+                try saveBackedUpData(path: source!.path, data: data, original: originalData, snapshot: original["."]!)
             case .createFolder:
                 try files.createDirectory(at: destination!, withIntermediateDirectories: false)
             case .rename:
@@ -1182,25 +1243,79 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
                 try files.removeItem(at: source!)
             case .importFile, .addWallpaper:
                 if case .addWallpaper(_, let directory) = operation { try validateWallpaperDirectory(directory) }
-                try files.copyItem(at: backup.payload, to: destination!)
+                if let backup { try files.copyItem(at: backup.payload, to: destination!) }
+                else { try files.copyItem(at: source!, to: destination!) }
             case .restoreBackup:
                 let record = restorationRecord!
                 switch try record.restoration() {
                 case .original:
-                    if let source { try restoreFile(from: record.payload, to: source.path, snapshot: backup.snapshot["."]!) }
+                    if let source { try restoreFile(from: record.payload, to: source.path, snapshot: original["."]!) }
                     else { try files.copyItem(at: record.payload, to: destination!) }
                 case .removeCreated:
                     try files.removeItem(at: source!)
                 }
             case .replaceKeypad:
                 throw RunnerError(localized: "キーパッドの変更確認が無効です。")
+            case .deleteMany:
+                throw RunnerError(localized: "一括削除の確認が無効です。")
             }
-            try store.finish(backup, changedPath: destination?.path ?? source?.path, succeeded: true)
+            if let backup { try store.finish(backup, changedPath: destination?.path ?? source?.path, succeeded: true) }
         } catch {
-            try? store.finish(backup, changedPath: destination?.path ?? source?.path, succeeded: false)
-            throw RunnerError(localized: "\(String(describing: error.localizedDescription))\nバックアップ: \(String(describing: backup.directory.path))")
+            if let backup { try? store.finish(backup, changedPath: destination?.path ?? source?.path, succeeded: false) }
+            if let backup {
+                throw RunnerError(localized: "\(String(describing: error.localizedDescription))\nバックアップ: \(String(describing: backup.directory.path))")
+            }
+            throw RunnerError(localized: "\(String(describing: error.localizedDescription))\nバックアップは設定で無効です。")
         }
-        return FileWriteReceipt(backupDirectory: backup.directory, title: request.title)
+        return FileWriteReceipt(backupDirectory: backup?.directory, title: request.title)
+    }
+
+    private func performBatchDelete(_ paths: [String]) throws -> FileWriteReceipt {
+        let urls = try validatedBatchDeleteURLs(paths)
+        let store = FileBackupStore(root: backupRoot)
+        let useBackups = backupsEnabled()
+        var backups: [FileBackupStore.Backup] = []
+        if useBackups {
+            for url in urls {
+                try Task.checkCancellation()
+                let directory = try withReadAccess(path: url.path) { try FileBackupStore.Snapshot(path: url.path).isDirectory }
+                backups.append(try withReadAccess(path: url.path, directory: directory) {
+                    try store.prepare(operation: .delete(path: url.path), source: url, destination: nil)
+                })
+            }
+            for (url, backup) in zip(urls, backups) {
+                guard try store.snapshot(url) == backup.snapshot else {
+                    for pending in backups { try? store.finish(pending, changedPath: nil, succeeded: false) }
+                    throw RunnerError(localized: "バックアップ後に元データが変更されました。操作は実行しません。")
+                }
+            }
+        } else {
+            for url in urls {
+                try Task.checkCancellation()
+                _ = try withReadAccess(path: url.path) { try FileBackupStore.Snapshot(path: url.path) }
+            }
+        }
+        var deleted = 0
+        var currentPath = ""
+        do {
+            for (index, url) in urls.enumerated() {
+                currentPath = url.path
+                try Task.checkCancellation()
+                try files.removeItem(at: url)
+                deleted += 1
+                if useBackups { try store.finish(backups[index], changedPath: nil, succeeded: true) }
+            }
+        } catch {
+            if useBackups {
+                for backup in backups.dropFirst(deleted) { try? store.finish(backup, changedPath: nil, succeeded: false) }
+            }
+            let detail = "\(String(describing: error.localizedDescription))"
+            if useBackups {
+                throw RunnerError(localized: "\(String(describing: deleted))件を削除した後、\(currentPath)で失敗しました。\n\(detail)")
+            }
+            throw RunnerError(localized: "\(String(describing: deleted))件を削除した後、\(currentPath)で失敗しました。\n\(detail)\nバックアップは設定で無効です。")
+        }
+        return FileWriteReceipt(backupDirectory: backups.last?.directory, title: L("\(String(describing: deleted))件を削除"))
     }
 
     private func requireAbsent(_ url: URL) throws {

@@ -158,8 +158,8 @@ final class StorageCleanupTests: XCTestCase {
         try Data("original".utf8).write(to: file)
         let first = try await commit(.saveText(path: file.path, text: "first", original: "original"), manager)
         let second = try await commit(.saveText(path: file.path, text: "second", original: "first"), manager)
-        let firstID = first.backupDirectory.lastPathComponent
-        let secondID = second.backupDirectory.lastPathComponent
+        let firstID = first.backupDirectory!.lastPathComponent
+        let secondID = second.backupDirectory!.lastPathComponent
 
         let pending = try await manager.prepareWrite(.restoreBackup(id: firstID))
         do {
@@ -172,8 +172,8 @@ final class StorageCleanupTests: XCTestCase {
         XCTAssertEqual(result.removed, [firstID])
         XCTAssertTrue(result.failed.isEmpty)
         XCTAssertGreaterThan(result.freedBytes, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: first.backupDirectory.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: second.backupDirectory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.backupDirectory!.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.backupDirectory!.path))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "second")
         let remaining = try await manager.backups().records.map(\.id)
         XCTAssertEqual(remaining, [secondID])

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BackupsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(BackupSettings.enabledKey) private var backupsEnabled = true
     @State private var records: [FileBackupRecord] = []
     @State private var search: String
     @State private var loading = false
@@ -25,8 +26,10 @@ struct BackupsView: View {
     var body: some View {
         List {
             Section {
-                Text("復元前の状態もバックアップします。元データの復元と、作成した項目の取り消しを操作別に案内します。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text(backupsEnabled
+                     ? L("復元前の状態もバックアップします。元データの復元と、作成した項目の取り消しを操作別に案内します。")
+                     : L("変更前の自動作成は設定で無効です。既存のバックアップは復元に使用できます。"))
+                    .font(.footnote).foregroundStyle(backupsEnabled ? Color.secondary : Color.orange)
             }
             Section {
                 LabeledContent("保存件数", value: L("\(String(describing: records.count))件"))

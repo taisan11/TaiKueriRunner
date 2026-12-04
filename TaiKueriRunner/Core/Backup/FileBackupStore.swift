@@ -2,6 +2,14 @@ import Foundation
 import Darwin
 import CryptoKit
 
+enum BackupSettings {
+    static let enabledKey = "fileBackupsEnabled"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+}
+
 // Persistent, per-operation backups, never a cache. No automatic pruning.
 // A failed or incomplete backup must never authorize a mutation.
 struct FileBackupStore {
