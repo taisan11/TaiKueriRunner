@@ -308,6 +308,37 @@ final class LINEDataViewerTests: XCTestCase {
         XCTAssertFalse(unsent.isMine)
     }
 
+    func testFileAccessManagerStagesAlbumDatabasesFromAppContainer() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appContainer = root.appendingPathComponent("app", isDirectory: true)
+        let groupHome = appContainer.appendingPathComponent(
+            "Library/Application Support/PrivateStore/P_\(accountMID)/Group Home Data",
+            isDirectory: true)
+        try FileManager.default.createDirectory(at: groupHome, withIntermediateDirectories: true)
+        try withDatabase(groupHome.appendingPathComponent("line.album.sqlite3")) { database in
+            try execute(database, """
+            CREATE TABLE album_list (homeID TEXT, albumID TEXT, lastPostTime INTEGER, albumData TEXT);
+            INSERT INTO album_list VALUES ('cCHAT', '123', 1700000000000, '{"title":"A"}');
+            """)
+        }
+        try withDatabase(groupHome.appendingPathComponent("line.groupHelper.sqlite3")) { database in
+            try execute(database, """
+            CREATE TABLE oto_group_id (otoGroupID TEXT, userMID TEXT);
+            INSERT INTO oto_group_id VALUES ('oCHAT', 'uCHAT');
+            """)
+        }
+        let staging = root.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let manager = FileAccessManager()
+        try await manager.stageLINEAlbumDatabases(containerPath: appContainer.path,
+                                                  accountMID: accountMID, to: staging)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: staging.appendingPathComponent("line.album.sqlite3").path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: staging.appendingPathComponent("line.groupHelper.sqlite3").path))
+    }
+
     func testMediaGalleryListsImagesFilesAndStickersWithPaging() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -348,6 +379,181 @@ final class LINEDataViewerTests: XCTestCase {
         let none = try await store.mediaMessages(scope: .talk, filter: .all, chatID: alice.id,
                                                  offset: 0, limit: 100)
         XCTAssertTrue(none.items.isEmpty)
+    }
+
+    func testAlbumNotificationMetadataIsDistinguishedFromNotes() throws {
+        let albumMetadata = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "AB",
+            "contentType": "P",
+            "cafeId": "5331472483930844764",
+            "albumName": "2026年度創英祭💖",
+            "mediaCount": "15",
+            "previewMedias": "[{\"svc\":\"album\",\"sid\":\"a\",\"mediaOid\":\"abc.26100503\",\"mediaType\":\"I\"},{\"svc\":\"album\",\"sid\":\"a\",\"mediaOid\":\"def.26100503\",\"mediaType\":\"I\"}]",
+            "postEndUrl": "line://group/home/albums/album?albumId=5331472483930844764&homeId=cCHAT"
+        ] as [String: Any], requiringSecureCoding: false)
+        let decoded = LINEMetadata.decode(albumMetadata)
+        let album = try XCTUnwrap(LINEMetadata.album(decoded))
+        XCTAssertEqual(album.id, "5331472483930844764")
+        XCTAssertEqual(album.name, "2026年度創英祭💖")
+        XCTAssertEqual(album.addedCount, 15)
+        XCTAssertEqual(album.previewMediaOIDs, ["abc.26100503", "def.26100503"])
+        XCTAssertEqual(LINEMetadata.body(kind: .album, text: nil, metadata: decoded),
+                       "[アルバム] 2026年度創英祭💖")
+        XCTAssertTrue(LINEMetadata.lines(kind: .album, metadata: decoded).contains("追加 15件"))
+
+        // Older rows may omit cafeId; the album id in the link is the fallback.
+        let fallbackMetadata = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "AB",
+            "albumName": "リンクのみ",
+            "postEndUrl": "line://group/home/albums/album?albumId=111&albumIdV2=222&homeId=cCHAT"
+        ] as [String: Any], requiringSecureCoding: false)
+        let fallback = try XCTUnwrap(LINEMetadata.album(LINEMetadata.decode(fallbackMetadata)))
+        XCTAssertEqual(fallback.id, "222")
+
+        // The same content type is used for notes; those must not be treated
+        // as albums.
+        let noteMetadata = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "GB",
+            "contentType": "P",
+            "text": "ノートの本文"
+        ] as [String: Any], requiringSecureCoding: false)
+        let note = LINEMetadata.decode(noteMetadata)
+        XCTAssertNil(LINEMetadata.album(note))
+        XCTAssertEqual(LINEMetadata.body(kind: .album, text: nil, metadata: note), "ノートの本文")
+    }
+
+    func testAlbumSummariesWithoutAlbumDatabaseDoesNotUseNotifications() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let payload = try makeMessagesDirectory(directory: root.appendingPathComponent("Data", isDirectory: true),
+                                                includeOpenChat: false, withSidecars: false)
+        try populateTalkDatabase(line: payload.line)
+        let album = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "AB", "cafeId": "123", "albumName": "通知のみ", "mediaCount": "1"
+        ] as [String: Any], requiringSecureCoding: false)
+        try withDatabase(payload.line) { database in
+            try execute(database, "INSERT INTO ZMESSAGE VALUES (40, 2, 1700000100000, '', 16, 'a40', 2, ?);",
+                        album)
+        }
+        let store = LINEDataStore(directory: payload.messages, accountMID: accountMID)
+        let all = try await store.albumSummaries(scope: .talk, chatID: nil)
+        XCTAssertTrue(all.isEmpty)
+        let chatAlbums = try await store.albumSummaries(scope: .talk, chatID: 2)
+        XCTAssertTrue(chatAlbums.isEmpty)
+    }
+
+    func testAlbumDatabaseJSONParsesTitleCountAndPreviews() throws {
+        let json = """
+        {"albumID":"777","title":"DBアルバム","photoCount":12,"imageCount":10,"videoCount":2,
+         "lastPostTime":1700000000000,
+         "recentOBSResourceInfos":[{"obsResourceID":{"oid":"abc.240101","svc":"album","sid":"a"}}]}
+        """
+        let entry = try XCTUnwrap(LINEMetadata.albumDatabaseEntry(from: json, fallbackID: "999"))
+        XCTAssertEqual(entry.album.id, "777")
+        XCTAssertEqual(entry.album.name, "DBアルバム")
+        XCTAssertEqual(entry.photoCount, 12)
+        XCTAssertEqual(entry.album.previewMediaOIDs, ["abc.240101"])
+        XCTAssertEqual(try XCTUnwrap(entry.lastUpdated).timeIntervalSince1970, 1_700_000_000)
+        // A missing albumID uses the table row's albumID.
+        let fallback = try XCTUnwrap(LINEMetadata.albumDatabaseEntry(
+            from: #"{"title":"フォールバック","photoCount":1}"#, fallbackID: "888"))
+        XCTAssertEqual(fallback.album.id, "888")
+        XCTAssertEqual(fallback.album.name, "フォールバック")
+    }
+
+    func testAlbumSummariesUseAlbumDatabaseOnly() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let payload = try makeMessagesDirectory(directory: root.appendingPathComponent("Data", isDirectory: true),
+                                                includeOpenChat: false, withSidecars: false)
+        try populateTalkDatabase(line: payload.line)
+        let albumDB = payload.messages.appendingPathComponent("line.album.sqlite3")
+        try withDatabase(albumDB) { database in
+            try execute(database, """
+            CREATE TABLE album_list (
+                homeID TEXT NOT NULL, albumID TEXT NOT NULL, lastPostTime INTEGER NOT NULL,
+                nextSyncRevision TEXT, albumData TEXT, UNIQUE (homeID, albumID)
+            );
+            INSERT INTO album_list VALUES
+                ('cNAMED', '777', 1700000500000, '',
+                 '{"albumID":"777","title":"DBアルバム","photoCount":9,"lastPostTime":1700000500000,"recentOBSResourceInfos":[{"obsResourceID":{"oid":"db.240101","svc":"album","sid":"a"}}]}'),
+                ('oALICE', '888', 1700000600000, '',
+                 '{"albumID":"888","title":"1:1アルバム","photoCount":3,"lastPostTime":1700000600000}');
+            """)
+        }
+        let helperDB = payload.messages.appendingPathComponent("line.groupHelper.sqlite3")
+        try withDatabase(helperDB) { database in
+            try execute(database, """
+            CREATE TABLE oto_group_id (otoGroupID TEXT NOT NULL, userMID TEXT UNIQUE NOT NULL);
+            INSERT INTO oto_group_id VALUES ('oALICE', 'uALICE');
+            """)
+        }
+        // Notifications must not add albums or override the database values.
+        let notification = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "AB", "cafeId": "777", "albumName": "通知の名前", "mediaCount": "2"
+        ] as [String: Any], requiringSecureCoding: false)
+        let notificationOnly = try NSKeyedArchiver.archivedData(withRootObject: [
+            "serviceType": "AB", "cafeId": "999", "albumName": "通知だけのアルバム", "mediaCount": "1"
+        ] as [String: Any], requiringSecureCoding: false)
+        try withDatabase(payload.line) { database in
+            try execute(database, """
+            INSERT INTO ZMESSAGE VALUES (44, 4, 1700000700000, '', 16, 'a44', 2, ?),
+                                        (45, 4, 1700000800000, '', 16, 'a45', 2, ?);
+            """, notification, notificationOnly)
+        }
+
+        let store = LINEDataStore(directory: payload.messages, accountMID: accountMID)
+        let all = try await store.albumSummaries(scope: .talk, chatID: nil)
+        XCTAssertEqual(all.map(\.album.id), ["888", "777"])
+        XCTAssertFalse(all.contains { $0.album.id == "999" })
+        let dbAlbum = try XCTUnwrap(all.first { $0.album.id == "777" })
+        XCTAssertEqual(dbAlbum.album.name, "DBアルバム")
+        XCTAssertEqual(dbAlbum.photoCount, 9)
+        XCTAssertEqual(dbAlbum.album.previewMediaOIDs, ["db.240101"])
+        XCTAssertEqual(dbAlbum.chatID, 4)
+        XCTAssertEqual(dbAlbum.chatMID, "cNAMED")
+        XCTAssertEqual(dbAlbum.lastUpdated.timeIntervalSince1970, 1_700_000_500)
+        let oneToOne = try XCTUnwrap(all.first { $0.album.id == "888" })
+        XCTAssertEqual(oneToOne.chatID, 2)
+        XCTAssertEqual(oneToOne.chatMID, "uALICE")
+        let chatAlbums = try await store.albumSummaries(scope: .talk, chatID: 4, chatMID: "cNAMED")
+        XCTAssertEqual(chatAlbums.map(\.album.id), ["777"])
+    }
+
+    func testMediaStoreReadsCachedAlbumPhotosAndRejectsUnsafeComponents() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appRoot = root.appendingPathComponent("app", isDirectory: true)
+        let album = appRoot.appendingPathComponent(
+            "Library/Caches/PrivateStore/P_\(accountMID)/Album Cache/cCHAT/5331472483930844764",
+            isDirectory: true)
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        let one = Data([0xff, 0xd8, 0xff, 0xd9])
+        let two = Data([0xff, 0xd8, 0xff, 0xe0])
+        try one.write(to: album.appendingPathComponent("111"))
+        try two.write(to: album.appendingPathComponent("222"))
+        try Data("ignored".utf8).write(to: album.appendingPathComponent(".DS_Store"))
+        try Data("ignored".utf8).write(to: album.appendingPathComponent("not-a-photo"))
+        let photos = appRoot.appendingPathComponent(
+            "Library/Caches/PrivateStore/P_\(accountMID)/Album Cache/Photos",
+            isDirectory: true)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        try one.write(to: photos.appendingPathComponent("abc.240101_f482x482"))
+
+        let store = LINEMediaStore(access: FileAccessManager(), accountMID: accountMID,
+                                   containerPath: nil, attachmentContainerPath: appRoot.path)
+        let ids = await store.albumPhotoIDs(chatMID: "cCHAT", albumID: "5331472483930844764")
+        XCTAssertEqual(ids, ["222", "111"])
+        let data = await store.albumPhoto(chatMID: "cCHAT", albumID: "5331472483930844764",
+                                          photoID: "111")
+        XCTAssertEqual(data, one)
+        let preview = await store.albumPreviewPhoto(mediaOID: "abc.240101")
+        XCTAssertEqual(preview, one)
+        // Path separators and traversal are rejected before they reach the cache.
+        let unsafe = await store.albumPhotoIDs(chatMID: "../cCHAT", albumID: "123")
+        XCTAssertTrue(unsafe.isEmpty)
+        let missing = await store.albumPhotoIDs(chatMID: "cCHAT", albumID: "999")
+        XCTAssertTrue(missing.isEmpty)
     }
 
     func testMessageKindFollowsLineContentTypeEnum() {

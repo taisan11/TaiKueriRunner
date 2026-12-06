@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-// Read-only gallery for the images, files and stickers in the LINE databases.
-// Nothing is copied until a row is opened; files are read directly from the
-// shared container.
+// Read-only gallery for the images, files, stickers and cached albums in the
+// LINE databases. Nothing is copied until a row is opened; files are read
+// directly from the shared/app containers.
 struct LINEMediaGalleryView: View {
     let store: LINEDataStore
     let mediaStore: LINEMediaStore?
@@ -15,71 +15,41 @@ struct LINEMediaGalleryView: View {
     @AppStorage("lineMediaHidesMissingImages") private var hideMissingImages = true
     @State private var items: [LINEMediaMessage] = []
     @State private var availability: [LINEMediaKey: LINEMediaAvailability] = [:]
+    @State private var albums: [LINEAlbumSummary] = []
     @State private var loadedChatNames: [Int64: String] = [:]
     @State private var didLoadChatNames = false
     @State private var nextOffset = 0
     @State private var hasMore = false
     @State private var loading = true
     @State private var loadingMore = false
+    @State private var albumsLoading = true
     @State private var errorMessage: String?
-    @State private var detail: LINEMediaMessage?
+    @State private var albumError: String?
+    @State private var sheet: GallerySheet?
     @State private var loadToken = UUID()
 
     private let pageSize = 100
 
+    private var isAlbumMode: Bool { filter == .albums }
+
+    private enum GallerySheet: Identifiable {
+        case media(LINEMediaMessage)
+        case album(LINEAlbumSummary)
+
+        var id: String {
+            switch self {
+            case .media(let item): "media-\(item.chatMID)-\(item.id)"
+            case .album(let album): "album-\(album.id)"
+            }
+        }
+    }
+
     var body: some View {
         List {
-            if let errorMessage {
-                Section {
-                    ContentUnavailableView {
-                        Label("メディアを読み込めません", systemImage: "photo.on.rectangle.angled")
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button("再試行", systemImage: "arrow.clockwise") { reload() }
-                    }
-                }
-            } else if loading, items.isEmpty {
-                Section {
-                    HStack { Spacer(); ProgressView("読み込み中…"); Spacer() }.padding()
-                }
-            } else if items.isEmpty && !hasMore {
-                Section {
-                    ContentUnavailableView(hideMissingImages && (filter == .all || filter == .images)
-                                           ? L("表示できるメディアはありません")
-                                           : (filter == .all ? L("メディアはありません") : L("この種類のメディアはありません")),
-                                           systemImage: "photo.on.rectangle.angled",
-                                           description: hideMissingImages && (filter == .all || filter == .images)
-                                           ? Text(L("サムネイルまたは元ファイルがある画像を表示しています。元ファイルがない画像にはバッジが付きます。"))
-                                           : nil)
-                }
+            if isAlbumMode {
+                albumContent
             } else {
-                if items.isEmpty {
-                    Section {
-                        Text("この範囲に表示できるメディアはありません。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
-                        ForEach(items) { item in
-                            Button { detail = item } label: {
-                                LINEMediaGalleryRow(item: item,
-                                                    chatTitle: title(for: item),
-                                                    mediaStore: mediaStore,
-                                                    showsChat: chat == nil,
-                                                    availability: availability(for: item))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                Section {
-                    if loadingMore {
-                        HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 4)
-                    } else if hasMore {
-                        Button("さらに読み込む") { loadMore() }
-                    }
-                }
+                mediaContent
             }
         }
         .listStyle(.plain)
@@ -89,7 +59,9 @@ struct LINEMediaGalleryView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Section("表示") {
-                        Toggle("サムネイルも元ファイルもない画像を隠す", isOn: $hideMissingImages)
+                        if !isAlbumMode {
+                            Toggle("サムネイルも元ファイルもない画像を隠す", isOn: $hideMissingImages)
+                        }
                         Button("再読み込み", systemImage: "arrow.clockwise") { reload() }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -111,11 +83,108 @@ struct LINEMediaGalleryView: View {
             .background(.bar)
         }
         .onChange(of: filter) { _, _ in reload() }
-        .onChange(of: hideMissingImages) { _, _ in reload() }
-        .task { if items.isEmpty, errorMessage == nil { reload() } }
-        .sheet(item: $detail) { item in
-            LINEMediaDetailView(item: item, mediaStore: mediaStore, chatTitle: title(for: item),
-                                availability: availability(for: item))
+        .onChange(of: hideMissingImages) { _, _ in
+            if !isAlbumMode { reload() }
+        }
+        .task { if items.isEmpty, albums.isEmpty, errorMessage == nil, albumError == nil { reload() } }
+        .sheet(item: $sheet) { selection in
+            switch selection {
+            case .media(let item):
+                LINEMediaDetailView(item: item, mediaStore: mediaStore, chatTitle: title(for: item),
+                                    availability: availability(for: item))
+            case .album(let album):
+                LINEAlbumView(album: album.album, chatMID: album.chatMID, mediaStore: mediaStore)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var mediaContent: some View {
+        if let errorMessage {
+            Section {
+                ContentUnavailableView {
+                    Label("メディアを読み込めません", systemImage: "photo.on.rectangle.angled")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("再試行", systemImage: "arrow.clockwise") { reload() }
+                }
+            }
+        } else if loading, items.isEmpty {
+            Section {
+                HStack { Spacer(); ProgressView("読み込み中…"); Spacer() }.padding()
+            }
+        } else if items.isEmpty && !hasMore {
+            Section {
+                ContentUnavailableView(hideMissingImages && (filter == .all || filter == .images)
+                                       ? L("表示できるメディアはありません")
+                                       : (filter == .all ? L("メディアはありません") : L("この種類のメディアはありません")),
+                                       systemImage: "photo.on.rectangle.angled",
+                                       description: hideMissingImages && (filter == .all || filter == .images)
+                                       ? Text(L("サムネイルまたは元ファイルがある画像を表示しています。元ファイルがない画像にはバッジが付きます。"))
+                                       : nil)
+            }
+        } else {
+            if items.isEmpty {
+                Section {
+                    Text("この範囲に表示できるメディアはありません。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    ForEach(items) { item in
+                        Button { sheet = .media(item) } label: {
+                            LINEMediaGalleryRow(item: item,
+                                                chatTitle: title(for: item),
+                                                mediaStore: mediaStore,
+                                                showsChat: chat == nil,
+                                                availability: availability(for: item))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Section {
+                if loadingMore {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 4)
+                } else if hasMore {
+                    Button("さらに読み込む") { loadMore() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var albumContent: some View {
+        if let albumError {
+            Section {
+                ContentUnavailableView {
+                    Label("アルバムを読み込めません", systemImage: "rectangle.stack")
+                } description: {
+                    Text(albumError)
+                } actions: {
+                    Button("再試行", systemImage: "arrow.clockwise") { reload() }
+                }
+            }
+        } else if albumsLoading, albums.isEmpty {
+            Section {
+                HStack { Spacer(); ProgressView("読み込み中…"); Spacer() }.padding()
+            }
+        } else if albums.isEmpty {
+            Section {
+                ContentUnavailableView("アルバムはありません", systemImage: "rectangle.stack",
+                                       description: Text("アルバムDBにアルバムがありません。"))
+            }
+        } else {
+            Section {
+                ForEach(albums) { album in
+                    Button { sheet = .album(album) } label: {
+                        LINEAlbumListRow(album: album, chatTitle: albumTitle(for: album),
+                                         mediaStore: mediaStore, showsChat: chat == nil)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
@@ -131,6 +200,13 @@ struct LINEMediaGalleryView: View {
             ?? item.chatMID
     }
 
+    private func albumTitle(for album: LINEAlbumSummary) -> String {
+        if let chat { return chat.name }
+        return knownChatNames[album.chatID]
+            ?? loadedChatNames[album.chatID]
+            ?? album.chatMID
+    }
+
     private func reload() {
         let token = UUID()
         loadToken = token
@@ -141,37 +217,68 @@ struct LINEMediaGalleryView: View {
         hasMore = false
         loading = true
         errorMessage = nil
+        albums = []
+        albumsLoading = true
+        albumError = nil
         Task {
-            do {
-                if chat == nil, knownChatNames.isEmpty, !didLoadChatNames {
-                    let chats = try await store.chatSummaries(scope: scope)
-                    try Task.checkCancellation()
-                    guard loadToken == token else { return }
-                    loadedChatNames = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, $0.name) })
-                    didLoadChatNames = true
-                }
-                let page = try await store.mediaMessages(scope: scope, filter: currentFilter,
-                                                         chatID: chat?.id, offset: 0, limit: pageSize)
-                try Task.checkCancellation()
-                let visible = await visibleMedia(page.items, token: token)
-                try Task.checkCancellation()
-                guard loadToken == token else { return }
-                items = visible.items
-                availability = visible.availability
-                nextOffset = page.items.count
-                hasMore = page.hasMore
-                loading = false
-            } catch is CancellationError {
-            } catch {
-                guard loadToken == token else { return }
-                loading = false
-                errorMessage = (error as NSError).localizedDescription
+            if currentFilter == .albums {
+                await reloadAlbums(token: token)
+            } else {
+                await reloadMedia(filter: currentFilter, token: token)
             }
         }
     }
 
+    private func reloadMedia(filter: LINEMediaFilter, token: UUID) async {
+        do {
+            try await loadChatNamesIfNeeded(token: token)
+            let page = try await store.mediaMessages(scope: scope, filter: filter,
+                                                     chatID: chat?.id, offset: 0, limit: pageSize)
+            try Task.checkCancellation()
+            let visible = await visibleMedia(page.items, token: token)
+            try Task.checkCancellation()
+            guard loadToken == token else { return }
+            items = visible.items
+            availability = visible.availability
+            nextOffset = page.items.count
+            hasMore = page.hasMore
+            loading = false
+        } catch is CancellationError {
+        } catch {
+            guard loadToken == token else { return }
+            loading = false
+            errorMessage = (error as NSError).localizedDescription
+        }
+    }
+
+    private func reloadAlbums(token: UUID) async {
+        do {
+            try await loadChatNamesIfNeeded(token: token)
+            let result = try await store.albumSummaries(scope: scope, chatID: chat?.id,
+                                                         chatMID: chat?.mid)
+            try Task.checkCancellation()
+            guard loadToken == token else { return }
+            albums = result
+            albumsLoading = false
+        } catch is CancellationError {
+        } catch {
+            guard loadToken == token else { return }
+            albumsLoading = false
+            albumError = (error as NSError).localizedDescription
+        }
+    }
+
+    private func loadChatNamesIfNeeded(token: UUID) async throws {
+        guard chat == nil, knownChatNames.isEmpty, !didLoadChatNames else { return }
+        let chats = try await store.chatSummaries(scope: scope)
+        try Task.checkCancellation()
+        guard loadToken == token else { throw CancellationError() }
+        loadedChatNames = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, $0.name) })
+        didLoadChatNames = true
+    }
+
     private func loadMore() {
-        guard hasMore, !loading, !loadingMore else { return }
+        guard !isAlbumMode, hasMore, !loading, !loadingMore else { return }
         let token = loadToken
         let currentFilter = filter
         let offset = nextOffset

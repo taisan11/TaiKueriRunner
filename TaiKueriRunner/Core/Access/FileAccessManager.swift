@@ -669,6 +669,29 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         }
     }
 
+    // The album index lives in the app container, next to the group home data.
+    // Missing files are optional: the viewer can still fall back to album
+    // notifications. Each snapshot is copied with the SQLite-safe helper so a
+    // live WAL database is never opened in place.
+    func stageLINEAlbumDatabases(containerPath: String, accountMID: String, to directory: URL) throws {
+        let base = containerPath + "/" + LINEDataStaging.privateStoreRelative
+            + "/P_\(accountMID)/Group Home Data"
+        for role in ["line.album.sqlite3", "line.groupHelper.sqlite3"] {
+            let source = base + "/" + role
+            let destination = directory.appendingPathComponent(role)
+            do {
+                try withReadAccess(path: source) {
+                    try SQLiteSnapshot.copy(path: source, to: destination)
+                }
+            } catch {
+                try? files.removeItem(at: destination)
+                try? files.removeItem(at: URL(fileURLWithPath: destination.path + "-wal"))
+                // Both databases are optional; album notifications remain the
+                // fallback when the album index cannot be read.
+            }
+        }
+    }
+
     // Wraps each LINE staging operation in the shared per-path retry so an OS
     // denial triggers the bounded grant acquisition for the exact path, the
     // same contract the application data export relies on.

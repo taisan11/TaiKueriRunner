@@ -106,6 +106,12 @@ struct LINEDataDeviceView: View {
             self.mediaStore = LINEMediaStore(access: model.accessManager, accountMID: found.accountMID,
                                             containerPath: group.path,
                                             attachmentContainerPath: attachmentContainer)
+            if let attachmentContainer {
+                try? await model.accessManager.stageLINEAlbumDatabases(
+                    containerPath: attachmentContainer,
+                    accountMID: found.accountMID,
+                    to: staged.directory)
+            }
             self.store = LINEDataStore(directory: staged.directory, accountMID: found.accountMID)
         }
     }
@@ -530,6 +536,10 @@ struct LINEMessageRow: View {
         }
     }
 
+    private var showsAlbum: Bool {
+        message.kind == .album && message.album != nil
+    }
+
     private var showsAttachmentButton: Bool {
         switch message.kind {
         case .video, .file, .audio, .pdf: true
@@ -566,11 +576,17 @@ struct LINEMessageRow: View {
             if let reply = message.replyTo {
                 replyPreview(reply)
             }
-            if message.kind != .text, !showsMedia {
-                Label(message.kind.title, systemImage: message.kind.symbol)
+            if message.kind != .text, !showsMedia, !showsAlbum {
+                Label(message.kind == .album ? L("通知") : message.kind.title,
+                      systemImage: message.kind == .album ? "info.circle" : message.kind.symbol)
                     .font(.caption.bold())
             }
-            if showsMedia {
+            if let album = message.album, showsAlbum {
+                LINEAlbumMessageView(album: album, chatMID: chat.mid, mediaStore: mediaStore)
+                if let text = message.text, !text.isEmpty {
+                    Text(text).font(.subheadline).textSelection(.enabled)
+                }
+            } else if showsMedia {
                 LINEMessageMediaView(message: message, chatMID: chat.mid, mediaStore: mediaStore) { loaded in
                     if message.kind == .sticker { stickerImageLoaded = loaded }
                 }
@@ -581,7 +597,7 @@ struct LINEMessageRow: View {
                 Text(message.body).font(.subheadline)
                     .textSelection(.enabled)
             }
-            if !(message.kind == .sticker && stickerImageLoaded) {
+            if !(message.kind == .sticker && stickerImageLoaded), !showsAlbum {
                 ForEach(message.metadataLines, id: \.self) { line in
                     Text(line).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -601,9 +617,9 @@ struct LINEMessageRow: View {
                 }
             }
         }
-        .padding(.horizontal, message.kind == .sticker ? 4 : 12)
-        .padding(.vertical, message.kind == .sticker ? 4 : 8)
-        .background(message.kind == .sticker ? Color.clear
+        .padding(.horizontal, message.kind == .sticker || showsAlbum ? 4 : 12)
+        .padding(.vertical, message.kind == .sticker || showsAlbum ? 4 : 8)
+        .background(message.kind == .sticker || showsAlbum ? Color.clear
                     : (message.isMine ? Color.accentColor.opacity(0.28) : Color(.secondarySystemBackground)),
                     in: RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: 280, alignment: message.isMine ? .trailing : .leading)
@@ -922,13 +938,23 @@ struct LINEMessageDetailView: View {
         NavigationStack {
             List {
                 Section("メッセージ") {
-                    LabeledValue("種類", message.kind.title)
+                    LabeledValue("種類", message.album != nil ? message.kind.title
+                                  : (message.kind == .album ? L("通知") : message.kind.title))
                     LabeledValue("日時", message.date.formatted(date: .complete, time: .standard))
                     if let sender = message.senderName { LabeledValue("送信者", sender) }
                     else if message.isMine { LabeledValue("送信者", L("自分")) }
                     else if message.isSystem { LabeledValue("送信者", L("システム")) }
                     LabeledValue("自分のメッセージ", message.isMine ? L("はい") : L("いいえ"))
                     if let mid = message.messageMID { LabeledValue("メッセージID", mid) }
+                }
+                if let album = message.album {
+                    Section("アルバム") {
+                        LabeledValue("アルバム名", album.name)
+                        LabeledValue("アルバムID", album.id)
+                        if album.addedCount > 0 {
+                            LabeledValue("追加", "\(String(describing: album.addedCount.formatted()))件")
+                        }
+                    }
                 }
                 if message.isMine, !message.isSystem, chat.kind != .selfChat {
                     Section("既読") {

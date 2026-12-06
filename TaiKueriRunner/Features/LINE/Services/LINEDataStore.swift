@@ -434,6 +434,25 @@ struct LINEReplyPreview: Sendable, Equatable {
     let body: String
 }
 
+// Album notifications are stored as POSTNOTIFICATION (ZCONTENTTYPE 16). LINE
+// does not keep the album photos in Line.sqlite; the message only carries the
+// album identity and a few preview OIDs. Photos that LINE has viewed are kept
+// in the app container's Album Cache and are read by LINEMediaStore.
+struct LINEMessageAlbum: Sendable, Equatable {
+    let id: String
+    let name: String
+    let addedCount: Int
+    let previewMediaOIDs: [String]
+}
+
+// A row from line.album.sqlite3's album_list table. Unlike notifications this
+// database carries the album title and the total media count.
+struct LINEAlbumDatabaseEntry: Sendable, Equatable {
+    let album: LINEMessageAlbum
+    let photoCount: Int?
+    let lastUpdated: Date?
+}
+
 struct LINEMessage: Identifiable, Sendable, Equatable {
     let id: Int64
     let date: Date
@@ -453,6 +472,9 @@ struct LINEMessage: Identifiable, Sendable, Equatable {
 
     var metadataLines: [String] { LINEMetadata.lines(kind: kind, metadata: metadata) }
     var body: String { LINEMetadata.body(kind: kind, text: text, metadata: metadata) }
+    // Non-nil only for album notifications; other POSTNOTIFICATION messages
+    // (notes, home posts, ...) use the same ZCONTENTTYPE 16.
+    var album: LINEMessageAlbum? { LINEMetadata.album(metadata) }
     var fileName: String? {
         let value = metadata["FILE_NAME"] ?? metadata["fileName"]
         guard let value, !value.isEmpty else { return nil }
@@ -490,11 +512,36 @@ struct LINEMediaMessagePage: Sendable {
     let hasMore: Bool
 }
 
+// One album resolved from the local album database and/or an album
+// notification. Chat names are resolved by the gallery from the already-loaded
+// chat list.
+struct LINEAlbumSummary: Identifiable, Sendable, Equatable {
+    let album: LINEMessageAlbum
+    let chatID: Int64
+    let chatMID: String
+    let lastUpdated: Date
+    // Total media count from line.album.sqlite3, when that database has the
+    // album. Notification-only albums leave this nil.
+    let photoCount: Int?
+
+    init(album: LINEMessageAlbum, chatID: Int64, chatMID: String,
+         lastUpdated: Date, photoCount: Int? = nil) {
+        self.album = album
+        self.chatID = chatID
+        self.chatMID = chatMID
+        self.lastUpdated = lastUpdated
+        self.photoCount = photoCount
+    }
+
+    var id: String { "\(chatMID):\(album.id)" }
+}
+
 enum LINEMediaFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case images
     case files
     case stickers
+    case albums
 
     var id: String { rawValue }
 
@@ -504,18 +551,21 @@ enum LINEMediaFilter: String, CaseIterable, Identifiable, Sendable {
         case .images: L("画像・動画")
         case .files: L("ファイル")
         case .stickers: L("スタンプ")
+        case .albums: L("アルバム")
         }
     }
 
     // ZCONTENTTYPE values that can have a thumbnail, attachment or sticker.
     // Album rows themselves are skipped because their child images (112) are
-    // listed separately.
+    // listed separately. The albums tab uses LINEAlbumSummary instead of
+    // media messages.
     var contentTypes: [Int64] {
         switch self {
         case .all: [1, 2, 3, 7, 14, 21, 96, 112]
         case .images: [1, 2, 21, 96, 112]
         case .files: [3, 14]
         case .stickers: [7]
+        case .albums: [16]
         }
     }
 }
@@ -536,7 +586,11 @@ enum LINEMetadata {
             guard let name = key as? String, !name.isEmpty else { continue }
             guard result.count < maximumEntries else { break }
             guard let text = describe(value), !text.isEmpty else { continue }
-            let trimmed = text.prefix(256)
+            // Album preview lists are JSON arrays of preview OIDs and are
+            // commonly longer than the generic display limit. Keep them
+            // parseable while still bounding the stored string.
+            let maximumCharacters = name == "previewMedias" ? 4_096 : 256
+            let trimmed = text.prefix(maximumCharacters)
             result[name] = trimmed.count < text.count ? trimmed + "…" : String(trimmed)
         }
         return result
@@ -599,6 +653,83 @@ enum LINEMetadata {
         return "\(label) \(value)"
     }
 
+    // ZCONTENTTYPE 16 is LINE's POSTNOTIFICATION and is shared by albums,
+    // notes and home posts. Only album posts use serviceType = "AB" and carry
+    // an album id. cafeId is the album id in current exports; the link in
+    // postEndUrl is kept as a fallback for older rows.
+    static func album(_ metadata: [String: String]) -> LINEMessageAlbum? {
+        guard metadata["serviceType"] == "AB" else { return nil }
+        let id = first(["cafeId"], metadata).flatMap { value -> String? in
+            value != "0" && !value.isEmpty ? value : nil
+        } ?? albumID(from: metadata["postEndUrl"])
+        guard let id, id.allSatisfy(\.isNumber) else { return nil }
+        let name = first(["albumName"], metadata) ?? L("アルバム")
+        let addedCount = first(["mediaCount"], metadata).flatMap(Int.init) ?? 0
+        return LINEMessageAlbum(id: id,
+                                name: name,
+                                addedCount: max(addedCount, 0),
+                                previewMediaOIDs: previewMediaOIDs(from: metadata["previewMedias"]))
+    }
+
+    private static func albumID(from url: String?) -> String? {
+        guard let url, let components = URLComponents(string: url),
+              let items = components.queryItems else { return nil }
+        return items.first(where: { $0.name == "albumIdV2" })?.value
+            ?? items.first(where: { $0.name == "albumId" })?.value
+    }
+
+    // line.album.sqlite3 stores each album as a JSON blob. It is the local
+    // album index, so it also covers albums whose chat notification is gone.
+    static func albumDatabaseEntry(from json: String, fallbackID: String) -> LINEAlbumDatabaseEntry? {
+        guard let data = json.data(using: .utf8),
+              let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let id = (row["albumID"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackID
+        guard !id.isEmpty, id.allSatisfy(\.isNumber) else { return nil }
+        let title = (row["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("アルバム")
+        let imageCount = intValue(row["imageCount"])
+        let videoCount = intValue(row["videoCount"])
+        let photoCount = intValue(row["photoCount"])
+            ?? imageCount.map { $0 + (videoCount ?? 0) }
+        let previews = (row["recentOBSResourceInfos"] as? [[String: Any]])?.compactMap { item -> String? in
+            guard let resource = item["obsResourceID"] as? [String: Any],
+                  let oid = resource["oid"] as? String, !oid.isEmpty else { return nil }
+            return oid
+        } ?? []
+        let lastUpdated = dateFromMilliseconds(row["lastPostTime"])
+            ?? dateFromMilliseconds(row["updateTime"])
+            ?? dateFromMilliseconds(row["createTime"])
+        return LINEAlbumDatabaseEntry(
+            album: LINEMessageAlbum(id: id, name: title, addedCount: 0,
+                                    previewMediaOIDs: previews),
+            photoCount: photoCount,
+            lastUpdated: lastUpdated
+        )
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber { return number.intValue }
+        if let string = value as? String { return Int(string) }
+        return nil
+    }
+
+    private static func dateFromMilliseconds(_ value: Any?) -> Date? {
+        guard let milliseconds = intValue(value), milliseconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+    }
+
+    private static func previewMediaOIDs(from json: String?) -> [String] {
+        guard let json, let data = json.data(using: .utf8),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return rows.compactMap { row in
+            guard let oid = row["mediaOid"] as? String, !oid.isEmpty else { return nil }
+            return oid
+        }
+    }
+
     // Short preview text for chat lists and bubbles.
     static func body(kind: LINEMessageKind, text: String?, metadata: [String: String]) -> String {
         if let text, !text.isEmpty { return text }
@@ -615,7 +746,11 @@ enum LINEMetadata {
             return labelled(L("[連絡先]"), first(["displayName", "DISPLAY_NAME", "mid", "MID"], metadata))
         case .link, .preview:
             return labelled("[\(kind.title)]", first(["title", "TITLE", "linkText", "altText", "linkUri", "url", "PREVIEW_URL"], metadata))
-        case .album: return labelled(L("[アルバム]"), first(["albumName"], metadata))
+        case .album:
+            if let album = album(metadata) { return labelled(L("[アルバム]"), album.name) }
+            // The same content type is used for notes and home posts.
+            if metadata["serviceType"] == "GB" { return first(["text"], metadata) ?? L("[ノート]") }
+            return first(["text"], metadata) ?? L("[通知]")
         case .aggregate:
             if let total = first(["GTOTAL"], metadata) { return L("まとめ（\(String(describing: total))件）") }
             return L("[まとめ]")
@@ -656,8 +791,8 @@ enum LINEMetadata {
             if let title = first(["title", "TITLE", "linkText"], metadata) { lines.append(L("タイトル: \(String(describing: title))")) }
             if let description = first(["desc", "description", "subText", "altText"], metadata) { lines.append(L("説明: \(String(describing: description))")) }
         case .album:
-            if let count = first(["mediaCount"], metadata).flatMap(Int64.init) {
-                lines.append(L("メディア \(String(describing: count.formatted()))件"))
+            if let album = album(metadata), album.addedCount > 0 {
+                lines.append(L("追加 \(String(describing: album.addedCount.formatted()))件"))
             }
         case .gift:
             if let product = first(["PRDID", "PRDTYPE"], metadata) { lines.append(L("商品: \(String(describing: product))")) }
@@ -697,6 +832,7 @@ actor LINEDataStore {
     static let pageSize = 100
     static let maximumMessageOffset = 100_000
     static let maximumSearchResults = 500
+    static let maximumAlbumSummaries = 1_000
     static let queryBudgetSeconds: Double = 10
 
     let directory: URL
@@ -962,6 +1098,90 @@ actor LINEDataStore {
             }
         }
         return LINEMediaMessagePage(items: rows.0, hasMore: rows.1)
+    }
+
+    // Album lists come only from line.album.sqlite3 (the local album index).
+    // Chat notifications are still used for the chat bubble, but they never
+    // add albums to this list. For 1:1 albums the album database uses an o...
+    // home id, mapped back to the u... chat id by line.groupHelper.sqlite3.
+    func albumSummaries(scope: LINEScope, chatID: Int64?,
+                        chatMID: String? = nil) throws -> [LINEAlbumSummary] {
+        let filtered = try albumDatabaseSummaries(scope: scope).filter { summary in
+            guard let chatID else { return true }
+            return summary.chatID == chatID || (chatMID != nil && summary.chatMID == chatMID)
+        }
+        return Array(filtered.sorted { $0.lastUpdated > $1.lastUpdated }
+            .prefix(Self.maximumAlbumSummaries))
+    }
+
+    private func albumDatabaseSummaries(scope: LINEScope) throws -> [LINEAlbumSummary] {
+        // The album database is the talk-side Group Home store.
+        guard scope == .talk, let url = stagedURL(role: "line.album.sqlite3") else { return [] }
+        let chatIDs = try chatIDsByMID(scope: scope)
+        let oneToOneMIDs = try oneToOneMIDByHomeID()
+        return try withDatabase(url: url) { database in
+            guard try hasTable(database, "album_list") else { return [] }
+            return try withStatement(database, sql: """
+            SELECT coalesce(homeID, ''), coalesce(albumID, ''), lastPostTime, coalesce(albumData, '')
+            FROM album_list
+            ORDER BY lastPostTime DESC
+            LIMIT ?
+            """) { statement in
+                sqlite3_bind_int64(statement, 1, Int64(Self.maximumAlbumSummaries))
+                var albums: [LINEAlbumSummary] = []
+                while try step(statement, database: database) {
+                    let homeID = text(statement, column: 0, maximumBytes: 128)
+                    let albumID = text(statement, column: 1, maximumBytes: 128)
+                    guard !homeID.isEmpty, !albumID.isEmpty else { continue }
+                    let lastPostTime = sqlite3_column_int64(statement, 2)
+                    let json = text(statement, column: 3, maximumBytes: 64 * 1024)
+                    guard let entry = LINEMetadata.albumDatabaseEntry(from: json, fallbackID: albumID) else { continue }
+                    let chatMID = oneToOneMIDs[homeID] ?? homeID
+                    let chatID = chatIDs[chatMID] ?? 0
+                    let updated = lastPostTime > 0
+                        ? Self.date(timestampMilliseconds: lastPostTime)
+                        : (entry.lastUpdated ?? Date(timeIntervalSince1970: 0))
+                    albums.append(LINEAlbumSummary(album: entry.album, chatID: chatID,
+                                                   chatMID: chatMID, lastUpdated: updated,
+                                                   photoCount: entry.photoCount))
+                }
+                return albums
+            }
+        }
+    }
+
+    private func chatIDsByMID(scope: LINEScope) throws -> [String: Int64] {
+        let role = scope == .talk ? "Line.sqlite" : "LineSquare.sqlite"
+        return try withDatabase(role: role) { database in
+            try withStatement(database, sql: "SELECT Z_PK, coalesce(ZMID, '') FROM ZCHAT") { statement in
+                var result: [String: Int64] = [:]
+                while try step(statement, database: database) {
+                    let mid = text(statement, column: 1, maximumBytes: 128)
+                    if !mid.isEmpty { result[mid] = sqlite3_column_int64(statement, 0) }
+                }
+                return result
+            }
+        }
+    }
+
+    // 1:1 albums use an o... home id in line.album.sqlite3. The Group Home
+    // helper database maps that to the u... chat MID used by Line.sqlite and
+    // the Album Cache folder.
+    private func oneToOneMIDByHomeID() throws -> [String: String] {
+        guard let url = stagedURL(role: "line.groupHelper.sqlite3") else { return [:] }
+        return try withDatabase(url: url) { database in
+            guard try hasTable(database, "oto_group_id") else { return [:] }
+            return try withStatement(database,
+                                     sql: "SELECT coalesce(otoGroupID, ''), coalesce(userMID, '') FROM oto_group_id") { statement in
+                var result: [String: String] = [:]
+                while try step(statement, database: database) {
+                    let homeID = text(statement, column: 0, maximumBytes: 128)
+                    let mid = text(statement, column: 1, maximumBytes: 128)
+                    if !homeID.isEmpty, !mid.isEmpty { result[homeID] = mid }
+                }
+                return result
+            }
+        }
     }
 
     // MARK: Row decoding

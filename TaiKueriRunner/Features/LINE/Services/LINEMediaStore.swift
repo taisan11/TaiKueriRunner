@@ -31,12 +31,17 @@ actor LINEMediaStore {
     static let maximumImageBytes = 32 * 1024 * 1024
     static let maximumStickerBytes = 4 * 1024 * 1024
     static let maximumAttachmentBytes = 1024 * 1024 * 1024
+    // Album cache entries are ordinary JPEGs. LINE may keep a few hundred at
+    // most, and each is normally well under a few megabytes.
+    static let maximumAlbumPhotoBytes = 32 * 1024 * 1024
+    static let maximumAlbumPhotos = 300
 
     private let access: FileAccessManager
     private let accountMID: String
     private let containerPath: String?
     private let attachmentContainerPath: String?
     private var chatAttachments: [String: [String: [LINEAttachmentFile]]] = [:]
+    private var albumPhotoIDsCache: [String: [String]] = [:]
     private let cache = NSCache<NSString, NSData>()
     private var availabilityCache: [LINEMediaKey: LINEMediaAvailability] = [:]
 
@@ -159,6 +164,75 @@ actor LINEMediaStore {
         }
         if let data { cache.setObject(data as NSData, forKey: key, cost: data.count) }
         return data
+    }
+
+    // MARK: - Album cache
+
+    // LINE keeps album photos that were displayed on this device under the app
+    // container. The layout is Album Cache/<chatMID>/<albumID>/<photoID>.
+    // Only the cached files are available; the album itself lives on the LINE
+    // server and is not read or downloaded here.
+    private var albumCacheRoot: String? {
+        guard let attachmentContainerPath else { return nil }
+        return attachmentContainerPath + "/Library/Caches/PrivateStore/P_\(accountMID)/Album Cache"
+    }
+
+    func albumPhotoIDs(chatMID: String, albumID: String) async -> [String] {
+        guard let chat = safeComponent(chatMID), let album = safeComponent(albumID),
+              album.allSatisfy(\.isNumber) else { return [] }
+        let key = "\(chat)/\(album)"
+        if let cached = albumPhotoIDsCache[key] { return cached }
+        guard let root = albumCacheRoot else { return [] }
+        let directory = "\(root)/\(chat)/\(album)"
+        let names: [String]
+        do {
+            names = try await access.listLINEMediaFiles(path: directory)
+        } catch {
+            // A missing album is an empty cache, not an error. Permission
+            // failures also fall back to the no-photo state so the message
+            // remains readable, but only a confirmed missing path is cached.
+            if LINEDataStaging.isMissingPath(error) {
+                if albumPhotoIDsCache.count > 200 { albumPhotoIDsCache.removeAll() }
+                albumPhotoIDsCache[key] = []
+            }
+            return []
+        }
+        let sorted = names
+            .filter { !$0.hasPrefix(".") && $0.allSatisfy(\.isNumber) }
+            .sorted { (Int64($0) ?? 0) > (Int64($1) ?? 0) }
+        let ids = Array(sorted.prefix(Self.maximumAlbumPhotos))
+        if albumPhotoIDsCache.count > 200 { albumPhotoIDsCache.removeAll() }
+        albumPhotoIDsCache[key] = ids
+        return ids
+    }
+
+    func albumPhoto(chatMID: String, albumID: String, photoID: String) async -> Data? {
+        guard let chat = safeComponent(chatMID), let album = safeComponent(albumID),
+              album.allSatisfy(\.isNumber), let photo = safeComponent(photoID),
+              photo.allSatisfy(\.isNumber), let root = albumCacheRoot else { return nil }
+        let key = "a:\(chat):\(album):\(photo)" as NSString
+        if let cached = cache.object(forKey: key) { return cached as Data }
+        let path = "\(root)/\(chat)/\(album)/\(photo)"
+        guard let data = try? await access.readLINEMediaFile(path: path,
+                                                              maximumBytes: Self.maximumAlbumPhotoBytes) else {
+            return nil
+        }
+        cache.setObject(data as NSData, forKey: key, cost: data.count)
+        return data
+    }
+
+    // Notification previews use the same Album Cache/Photos folder as LINE's
+    // album screens. The stored names are <mediaOid>_f482x482 or <mediaOid>_m1200.
+    func albumPreviewPhoto(mediaOID: String) async -> Data? {
+        guard let oid = safeComponent(mediaOID), let root = albumCacheRoot else { return nil }
+        for suffix in ["_f482x482", "_m1200"] {
+            let path = "\(root)/Photos/\(oid)\(suffix)"
+            if let data = try? await access.readLINEMediaFile(path: path,
+                                                              maximumBytes: Self.maximumAlbumPhotoBytes) {
+                return data
+            }
+        }
+        return nil
     }
 
     // Copies a video or file from the LINE app container into a private

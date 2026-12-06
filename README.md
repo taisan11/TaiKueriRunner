@@ -51,7 +51,7 @@ You can edit almost every key that can be confirmed in MGKeys. These definitions
 
 ### LINE Viewer
 
-You can browse the entire past chat history and view or save images and files cached on the device. Data that has expired on LINE's side may still remain, so please make use of it.
+You can browse the entire past chat history, view or save images and files cached on the device, and view album photos that LINE has cached. Data that has expired on LINE's side may still remain, so please make use of it.
 
 ### Respring
 
