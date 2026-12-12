@@ -77,9 +77,15 @@ final class FileBrowserTests: XCTestCase {
         XCTAssertFalse(resolved.isSymbolicLink)
     }
 
-    func testUnsupportedContainerPresetsAreHiddenOnIOS26() {
-        XCTAssertFalse(PathPreset.availableContainers(majorVersion: 26).contains { $0.title == "App Groups" })
+    func testContainerPresetsReflectProviderCoverage() {
+        // hotd0g reaches the App Groups parent on iOS 26 as well.
+        XCTAssertTrue(PathPreset.availableContainers(majorVersion: 26).contains { $0.title == "App Groups" })
         XCTAssertFalse(PathPreset.availableContainers(majorVersion: 26).contains { $0.path.hasPrefix("/var/containers/") })
+        // hotd0g-only locations are listed.
+        XCTAssertTrue(PathPreset.availableContainers(majorVersion: 26).contains { $0.path == "/var/mobile/Media" })
+        XCTAssertTrue(PathPreset.availableContainers(majorVersion: 26).contains { $0.path == "/var/mobile/Library" })
+        XCTAssertTrue(PathPreset.availableContainers(majorVersion: 26).contains { $0.path == "/var/mobile/Media/DCIM" })
+        XCTAssertTrue(PathPreset.availableContainers(majorVersion: 26).contains { $0.path == "/var/mobile/Library/Mobile Documents" })
         let mobileGestalt = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/"
         XCTAssertFalse(PathPreset.availableLocations(majorVersion: 26).contains { $0.path == mobileGestalt })
         XCTAssertTrue(PathPreset.availableLocations(majorVersion: 27).contains { $0.path == mobileGestalt })

@@ -1,6 +1,7 @@
 # Third-party notices
 
 - worse_query — https://github.com/forcequitOS/worse_query
+- hotd0g — https://github.com/lostfnm/hotd0g
 - WQFiles — https://github.com/kolbicz/WQFiles
 - MGKeys — https://github.com/PoomSmart/MGKeys
 - neospring — https://github.com/rooootdev/neospring

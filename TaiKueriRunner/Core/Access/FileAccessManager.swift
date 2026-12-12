@@ -45,12 +45,48 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         let path = try FileRules.canonical(rawPath)
         if grants[path] != nil { return currentGrants() }
         if let testAccess {
-            grants[path] = AccessGrant(path: path, handle: try testAccess.acquire(path), created: Date())
+            grants[path] = AccessGrant(path: path, handle: try testAccess.acquire(path),
+                                       provider: .worseQuery, created: Date())
             return currentGrants()
         }
-        guard RuntimeSupport.isReportedSupported(ProcessInfo.processInfo.operatingSystemVersion) else {
-            throw RunnerError(localized: "このOSはアプリの実行許可範囲（\(String(describing: RuntimeSupport.allowedVersionRange))）外です。実行を中止しました。")
+
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let routes = SandboxAccessRouter.routes(for: path, version: version,
+                                                appGroupAvailable: !group.isEmpty)
+        guard !routes.isEmpty else {
+            throw RunnerError(localized: "このパスにアクセスできるプロバイダがありません。対応OSは \(RuntimeSupport.accessVersionRange) です（パス: \(path)）。")
         }
+
+        var lastError: Error?
+        for route in routes {
+            do {
+                let handle = try acquire(route: route, path: path, group: group)
+                grants[path] = AccessGrant(path: path, handle: handle,
+                                           provider: route.provider, created: Date())
+                return currentGrants()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Try the next provider. hotd0g is the fallback when worse_query
+                // cannot cover the OS version or its acquisition fails.
+                lastError = error
+            }
+        }
+        throw lastError ?? RunnerError(localized: "アクセス権を取得できませんでした（パス: \(path)）。")
+    }
+
+    private func acquire(route: SandboxAccessRoute, path: String, group: String) throws -> Int64 {
+        switch route {
+        case .worseQuery:
+            return try acquireWithWorseQuery(path: path, group: group)
+        case .hotd0gPhotos:
+            return try Hotd0gAccess.acquire(path: path, route: .photos)
+        case .hotd0gInode:
+            return try Hotd0gAccess.acquire(path: path, route: .inode)
+        }
+    }
+
+    private func acquireWithWorseQuery(path: String, group: String) throws -> Int64 {
         guard !group.isEmpty, let root = files.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw RunnerError(localized: "App Groupにアクセスできません。AltStore・SideStore・SideloadlyでApple IDを使って再インストールしてください。App Groupsの宣言を削除しない設定にしてください。")
         }
@@ -84,17 +120,16 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
                 return errno != EPERM
             }, release: { worse_query_release($0) })
         if preferredAlternateFlags == nil { preferredAlternateFlags = result.alternateFlags }
-        grants[path] = AccessGrant(path: path, handle: result.handle, created: Date())
-        return currentGrants()
+        return result.handle
     }
 
     private func release(path: String) -> [AccessGrant] {
-        if let grant = grants.removeValue(forKey: path) { releaseHandle(grant.handle) }
+        if let grant = grants.removeValue(forKey: path) { releaseHandle(grant) }
         return currentGrants()
     }
 
     func releaseAll() {
-        for grant in grants.values { releaseHandle(grant.handle) }
+        for grant in grants.values { releaseHandle(grant) }
         grants.removeAll()
         // Stored picker URLs are inactive; discard the ability to reopen them.
         scopes.removeAll()
@@ -106,8 +141,19 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         stagedWriteDirectories.removeAll()
     }
 
-    private func releaseHandle(_ handle: Int64) {
-        if let testAccess { testAccess.release(handle) } else { worse_query_release(handle) }
+    private func releaseHandle(_ grant: AccessGrant) {
+        if let testAccess {
+            testAccess.release(grant.handle)
+            return
+        }
+        switch grant.provider {
+        case .worseQuery:
+            worse_query_release(grant.handle)
+        case .hotd0g:
+            // hotd0g consumes the sandbox extension inside the shim; it cannot be
+            // released and stays active until the process exits.
+            break
+        }
     }
 
     // No await inside a filesystem session: reads nested within a write retain
@@ -119,7 +165,7 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         defer {
             accessDepth -= 1
             if outermost {
-                for grant in grants.values { releaseHandle(grant.handle) }
+                for grant in grants.values { releaseHandle(grant) }
                 grants.removeAll()
                 for scope in activeScopes { scope.stopAccessingSecurityScopedResource() }
             }
@@ -139,8 +185,11 @@ actor FileAccessManager: WallpaperLibraryAccess, AppGroupAccess, ApplicationCata
         let path = try FileRules.canonical(path)
         do { return try operation() }
         catch {
-            guard Self.isPermissionDenial(error), testAccess != nil || (RuntimeSupport.appGroup != nil &&
-                  RuntimeSupport.isReportedSupported(ProcessInfo.processInfo.operatingSystemVersion)) else { throw error }
+            guard Self.isPermissionDenial(error) else { throw error }
+            let version = ProcessInfo.processInfo.operatingSystemVersion
+            guard testAccess != nil || SandboxAccessRouter.supports(
+                path: path, version: version, appGroupAvailable: !RuntimeSupport.groupID.isEmpty
+            ) else { throw error }
             var lastError = error
             let targets = directory ? [path] : [URL(fileURLWithPath: path).deletingLastPathComponent().path, path]
             for target in targets {

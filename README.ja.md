@@ -16,7 +16,9 @@
 端末の言語設定に合わせて、日本語または英語で表示されます。
 
 ## 対応バージョン
-iOS 26.0~26.7.2,27.0.0~27.2.1(27.3b2)
+iOS 26.0以降。主要な`worse_query`経路は26.0~26.7.2,27.0.0~27.2.1に対応します。それ以外のバージョンや`worse_query`が使えないパスでは、`/private/var/mobile/Containers`・`/private/var/mobile/Media`・`/private/var/mobile/Library`に限り[hotd0g](https://github.com/lostfnm/hotd0g)へフォールバックします。Keychain・TCC・Healthの実データにはアクセスできず、これらのルート外の機能は引き続き`worse_query`が必要です。
+
+アクセスプロバイダは固定順で試行され、対応OS範囲と対象ディレクトリは「設定」の実行環境画面に表示されます。hotd0gのLibrary経路は初回にinodeスイープ（最大120万件・10秒上限）を行うため、最初のLibraryアクセスは時間とメモリを消費します。
 
 ## 機能
 現在実装している機能は下記の通りです。
@@ -77,6 +79,7 @@ xcodebuild -project TaiKueriRunner.xcodeproj -scheme TaiKueriRunner \
 GPL-3.0-or-later。詳細は[THIRD_PARTY.md](THIRD_PARTY.md)、全文は[LICENSE](LICENSE)、SPDX識別子と著作権表示は[NOTICE](NOTICE)を参照してください。
 
 - [forcequitOS/worse_query](https://github.com/forcequitOS/worse_query) — 脆弱性を発見して公開してくれた方
+- [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g) — Containers・Media・Library向けのフォールバック経路
 - [rooootdev/neospring](https://github.com/rooootdev/neospring) — リスプリング方式の移植元。
 - [kolbicz/WQFiles](https://github.com/kolbicz/WQFiles) — アプリを作る際に参考にさせていただいた方。
 - [PoomSmart/MGKeys](https://github.com/PoomSmart/MGKeys) — MobileGestaltの対応表を公開している方。

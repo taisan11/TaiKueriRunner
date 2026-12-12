@@ -125,6 +125,7 @@ private struct AboutView: View {
             }
             Section("クレジット") {
                 Link("worse_query — forcequitOS", destination: URL(string: "https://github.com/forcequitOS/worse_query")!)
+                Link("hotd0g — lostfnm", destination: URL(string: "https://github.com/lostfnm/hotd0g")!)
                 Link("WQFiles — kolbicz", destination: URL(string: "https://github.com/kolbicz/WQFiles")!)
                 Link("MGKeys — PoomSmart (MIT)", destination: URL(string: "https://github.com/PoomSmart/MGKeys")!)
                 NavigationLink("MGKeysライセンス") {
@@ -134,7 +135,7 @@ private struct AboutView: View {
                     }.navigationTitle("MGKeys · MIT")
                 }
                 Link("neospring — rooootdev", destination: URL(string: "https://github.com/rooootdev/neospring")!)
-                Text("worse_query / pathleak: Taj C (forcequit), GPL-3.0-or-later\nLaunchServices DB解析・探索方式: WQFiles / kolbicz, GPL-3.0-or-later\nRespring方式: neon / skadz / rooootdev\n詳細はリポジトリのTHIRD_PARTY.mdを参照。")
+                Text("worse_query / pathleak: Taj C (forcequit), GPL-3.0-or-later\nhotd0g: Simon Münch (lostfnm), GPL-3.0\nLaunchServices DB解析・探索方式: WQFiles / kolbicz, GPL-3.0-or-later\nRespring方式: neon / skadz / rooootdev\n詳細はリポジトリのTHIRD_PARTY.mdを参照。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

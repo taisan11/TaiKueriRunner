@@ -1497,3 +1497,31 @@
 "アルバムはありません" = "No albums";
 "アルバムを読み込めません" = "Cannot load albums";
 "アルバムDBにアルバムがありません。" = "No albums were found in the album database.";
+
+"hotd0g専用・写真/動画などの共有領域" = "hotd0g only · Shared area for photos and videos";
+"hotd0g専用・アプリ設定やキャッシュ" = "hotd0g only · App settings and caches";
+"hotd0g専用・カメラロール" = "hotd0g only · Camera Roll";
+"hotd0g専用・写真ライブラリのデータベース" = "hotd0g only · Photos library database";
+"hotd0g専用・iCloud Drive" = "hotd0g only · iCloud Drive";
+"hotd0g専用・アプリ設定" = "hotd0g only · App settings";
+"hotd0g専用・アプリキャッシュ" = "hotd0g only · App caches";
+"hotd0g専用・メッセージの添付ファイル" = "hotd0g only · Message attachments";
+
+"hotd0gなら親も閲覧可。worse_queryは個別UUIDのみ" = "hotd0g can open the parent; worse_query needs an individual UUID";
+"hotd0g、または27系のworse_queryで親も閲覧可" = "hotd0g, or worse_query on iOS 27, can open the parent";
+"hotd0gなら親も閲覧可。worse_queryは個別コンテナのみ" = "hotd0g can open the parent; worse_query needs an individual container";
+"27系のworse_queryのみ" = "iOS 27 with worse_query only";
+
+"アクセスプロバイダ" = "Access Providers";
+"対応OS: %@" = "Supported OS: %@";
+"対象: %@" = "Paths: %@";
+"App Groupが必要" = "Requires an App Group";
+"取得した権限はプロセス終了まで保持されます" = "Granted access remains until the process exits";
+"対応" = "Supported";
+"非対応" = "Unsupported";
+"worse_queryを優先し、そのOSやパスを扱えない場合にhotd0gへフォールバックします。表示は対応範囲の目安で、実際の取得可否は実行時に決まります。hotd0gはKeychain・TCC・Healthにはアクセスできません。" = "worse_query is preferred; hotd0g is used when the OS or path is outside its coverage. These values are capability estimates, not a guarantee. hotd0g cannot access Keychain, TCC, or Health data.";
+"利用可能なアクセスプロバイダ: %@" = "Available access providers: %@";
+"このパスにアクセスできるプロバイダがありません。対応OSは %@ です（パス: %@）。" = "No access provider can reach this path. Supported OS: %@ (path: %@).";
+"アクセス権を取得できませんでした（パス: %@）。" = "Could not acquire access (path: %@).";
+"hotd0gでアクセス権を取得できませんでした（%@）。" = "hotd0g could not acquire access (%@).";
+"hotd0gはiOS実機でのみ利用できます。" = "hotd0g is only available on a physical iOS device.";

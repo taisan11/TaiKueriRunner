@@ -12,5 +12,5 @@ WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
 The full license text is in LICENSE. Third-party projects are listed in
-THIRD_PARTY.md. In particular, the bundled worse_query and MGKeys code keeps
-its original license.
+THIRD_PARTY.md. In particular, the bundled worse_query, hotd0g and MGKeys
+code keeps its original license.

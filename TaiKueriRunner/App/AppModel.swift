@@ -27,7 +27,10 @@ final class AppModel {
     private static let launchServicesStoreKey = "launchServicesStorePath"
 
     var canAcquireAccess: Bool {
-        RuntimeSupport.isReportedSupported(ProcessInfo.processInfo.operatingSystemVersion) && RuntimeSupport.appGroup != nil
+        RuntimeSupport.isAccessSupported(
+            ProcessInfo.processInfo.operatingSystemVersion,
+            appGroupAvailable: RuntimeSupport.appGroup != nil
+        )
     }
 
     init() {
@@ -38,6 +41,8 @@ final class AppModel {
         } else {
             log(L("利用可能なApp Groupがありません。App Groupsを付与するAltStore・SideStore・Sideloadly等で再署名してください。"), error: true)
         }
+        let providers = RuntimeSupport.availableAccessProviders.map(\.displayName).joined(separator: ", ")
+        log(L("利用可能なアクセスプロバイダ: \(providers.isEmpty ? L("なし") : providers)"))
         Task {
             let result = await accessManager.purgeOrphanedStagingFiles()
             guard result.removedItems > 0 || result.failedItems > 0 else { return }

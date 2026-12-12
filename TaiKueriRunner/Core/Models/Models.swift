@@ -11,14 +11,31 @@ struct RunnerError: LocalizedError {
 }
 
 enum RuntimeSupport {
+    /// worse_query's reported range. Kept as the primary (full-access) route.
     static let allowedVersionRange = "26.0–26.7.2 / 27.0–27.2.1"
 
+    /// Union of every provider's range. Individual features still fail when the
+    /// only available provider cannot reach their path.
+    static let accessVersionRange = "26.0–27.3"
+
     static func isReportedSupported(_ version: OperatingSystemVersion) -> Bool {
-        if version.majorVersion == 26 {
-            return version.minorVersion < 7 || (version.minorVersion == 7 && version.patchVersion <= 2)
-        }
-        // 27.2.1 is enabled on the user's device report; not locally verified.
-        return version.majorVersion == 27 && (version.minorVersion < 2 || (version.minorVersion == 2 && version.patchVersion <= 1))
+        AccessProviderCatalog.worseQuery.supports(version: version)
+    }
+
+    static func isAccessSupported(_ version: OperatingSystemVersion, appGroupAvailable: Bool) -> Bool {
+        AccessProviderCatalog.isAvailable(version: version, appGroupAvailable: appGroupAvailable)
+    }
+
+    static var availableAccessProviders: [AccessProviderCapabilities] {
+        AccessProviderCatalog.available(
+            version: ProcessInfo.processInfo.operatingSystemVersion,
+            appGroupAvailable: appGroup != nil
+        )
+    }
+
+    static func isProviderAvailable(_ provider: AccessProviderCapabilities) -> Bool {
+        provider.supports(version: ProcessInfo.processInfo.operatingSystemVersion)
+            && (!provider.requiresAppGroup || appGroup != nil)
     }
 
     static let entitledGroupIDs: [String] = runner_app_group_identifiers()
@@ -51,6 +68,7 @@ struct AppGroupSelection: Sendable {
 struct AccessGrant: Identifiable, Sendable {
     let path: String
     let handle: Int64
+    let provider: AccessProviderID
     let created: Date
     var id: String { path }
 }
@@ -155,12 +173,21 @@ struct PathPreset: Identifiable, Sendable {
     }
 
     static let containers: [PathPreset] = [
-        .init(title: L("Applications"), path: "/var/mobile/Containers/Data/Application", note: L("26系は個別UUIDの指定、またはパス列挙が必要")),
-        .init(title: L("App Groups"), path: "/var/mobile/Containers/Shared/AppGroup", note: L("親ディレクトリへのアクセスは27系のみ"), minimumMajorVersion: 27),
-        .init(title: L("Internal Daemons"), path: "/var/mobile/Containers/Data/InternalDaemon", note: L("個別コンテナを指定")),
-        .init(title: L("Plug-ins"), path: "/var/mobile/Containers/Data/PluginKitPlugin", note: L("個別コンテナを指定")),
-        .init(title: L("System Data"), path: "/var/containers/Data/System", note: L("27系のみ"), minimumMajorVersion: 27),
+        .init(title: L("Applications"), path: "/var/mobile/Containers/Data/Application", note: L("hotd0gなら親も閲覧可。worse_queryは個別UUIDのみ")),
+        .init(title: L("App Groups"), path: "/var/mobile/Containers/Shared/AppGroup", note: L("hotd0g、または27系のworse_queryで親も閲覧可")),
+        .init(title: L("Internal Daemons"), path: "/var/mobile/Containers/Data/InternalDaemon", note: L("hotd0gなら親も閲覧可。worse_queryは個別コンテナのみ")),
+        .init(title: L("Plug-ins"), path: "/var/mobile/Containers/Data/PluginKitPlugin", note: L("hotd0gなら親も閲覧可。worse_queryは個別コンテナのみ")),
+        .init(title: L("System Data"), path: "/var/containers/Data/System", note: L("27系のworse_queryのみ"), minimumMajorVersion: 27),
         .init(title: L("System Groups"), path: "/var/containers/Shared/SystemGroup", note: L("27系・個別コンテナを指定"), minimumMajorVersion: 27),
-        .init(title: L("MobileGestalt Cache"), path: "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/", note: L("27系・System Group内のキャッシュ（アクセス可否はOS次第）"), minimumMajorVersion: 27)
+        .init(title: L("MobileGestalt Cache"), path: "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/", note: L("27系・System Group内のキャッシュ（アクセス可否はOS次第）"), minimumMajorVersion: 27),
+        // hotd0g-only locations. worse_query cannot reach Media or Library.
+        .init(title: L("Media"), path: "/var/mobile/Media", note: L("hotd0g専用・写真/動画などの共有領域")),
+        .init(title: L("Library"), path: "/var/mobile/Library", note: L("hotd0g専用・アプリ設定やキャッシュ")),
+        .init(title: L("DCIM"), path: "/var/mobile/Media/DCIM", note: L("hotd0g専用・カメラロール")),
+        .init(title: L("PhotoData"), path: "/var/mobile/Media/PhotoData", note: L("hotd0g専用・写真ライブラリのデータベース")),
+        .init(title: L("Mobile Documents"), path: "/var/mobile/Library/Mobile Documents", note: L("hotd0g専用・iCloud Drive")),
+        .init(title: L("Preferences"), path: "/var/mobile/Library/Preferences", note: L("hotd0g専用・アプリ設定")),
+        .init(title: L("Caches"), path: "/var/mobile/Library/Caches", note: L("hotd0g専用・アプリキャッシュ")),
+        .init(title: L("SMS"), path: "/var/mobile/Library/SMS", note: L("hotd0g専用・メッセージの添付ファイル"))
     ]
 }

@@ -4,7 +4,12 @@ import Darwin
 
 struct RuntimeDetailsView: View {
     @Environment(AppModel.self) private var model
-    private var supported: Bool { RuntimeSupport.isReportedSupported(ProcessInfo.processInfo.operatingSystemVersion) }
+    private var supported: Bool {
+        RuntimeSupport.isAccessSupported(
+            ProcessInfo.processInfo.operatingSystemVersion,
+            appGroupAvailable: RuntimeSupport.appGroup != nil
+        )
+    }
 
     private var version: String { UIDevice.current.systemName + " " + UIDevice.current.systemVersion }
     private var build: String { ProcessInfo.processInfo.operatingSystemVersionString }
@@ -26,7 +31,7 @@ struct RuntimeDetailsView: View {
                 LabeledContent("OS", value: version)
                 LabeledContent("ビルド", value: build)
                 LabeledContent("機種", value: deviceModel)
-                LabeledContent("実行許可範囲", value: RuntimeSupport.allowedVersionRange)
+                LabeledContent("実行許可範囲", value: RuntimeSupport.accessVersionRange)
                 LabeledContent("互換性") {
                     Label(supported ? L("範囲内・動作未保証") : L("対応範囲外"),
                           systemImage: supported ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -34,6 +39,35 @@ struct RuntimeDetailsView: View {
                 }
             } header: { Text("実行環境") } footer: {
                 Text("対応範囲内でも動作を保証するものではありません。")
+            }
+            Section {
+                ForEach(AccessProviderCatalog.all) { provider in
+                    let available = RuntimeSupport.isProviderAvailable(provider)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(provider.displayName).font(.body.weight(.medium))
+                            Spacer()
+                            Label(available ? L("対応") : L("非対応"),
+                                  systemImage: available ? "checkmark.circle.fill" : "xmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(available ? Color.teal : Color.secondary)
+                        }
+                        Text(L("対応OS: \(provider.versionSummary)"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(L("対象: \(provider.rootSummary)"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if provider.requiresAppGroup {
+                            Text("App Groupが必要").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if !provider.releasesGrants {
+                            Text("取得した権限はプロセス終了まで保持されます")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: { Text("アクセスプロバイダ") } footer: {
+                Text("worse_queryを優先し、そのOSやパスを扱えない場合にhotd0gへフォールバックします。表示は対応範囲の目安で、実際の取得可否は実行時に決まります。hotd0gはKeychain・TCC・Healthにはアクセスできません。")
             }
             Section {
                 LabeledContent("アプリのバージョン", value: appVersion)

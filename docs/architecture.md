@@ -42,7 +42,7 @@ TaiKueriRunner/
 複数の機能から共有するロジックを役割別に置きます。
 
 - `Core/Models`: 全機能で共有する値型とエラー
-- `Core/Access`: Sandbox Extensionの取得、`FileAccessManager`、書き込みトランザクション
+- `Core/Access`: `AccessProviderCatalog`（プロバイダごとの対応OS・対象ディレクトリ）、`SandboxAccessRouter`（worse_query優先の経路選択）、Sandbox Extensionの取得、`FileAccessManager`、書き込みトランザクション
 - `Core/Archive`: ZIPの読み書きとエクスポート
 - `Core/Backup`: バックアップの保存・復元・一覧
 - `Core/Files`: ファイル操作の共通型、使用量、セッションキャッシュ

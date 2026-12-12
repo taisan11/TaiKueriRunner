@@ -92,7 +92,7 @@ struct ApplicationsView: View {
                     }
                 } footer: {
                     if !model.canAcquireAccess {
-                        Text("DBの探索には実行許可範囲のOS（\(String(describing: RuntimeSupport.allowedVersionRange))）と有効なApp Groupが必要です。アクセス設定を確認してください。")
+                        Text("DBの探索には対応OS（\(String(describing: RuntimeSupport.accessVersionRange))）と、利用可能なアクセスプロバイダが必要です。アクセス設定を確認してください。")
                     } else if catalog.status == L("中止しました。") { Text(catalog.status) }
                 }
             }

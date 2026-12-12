@@ -1,4 +1,5 @@
 #import "WorseQuery.h"
+#import "Hotd0gShim.h"
 #import "PathEnumeration.h"
 #import "AppGroupEntitlements.h"
 #import "LaunchServicesDiscovery.h"

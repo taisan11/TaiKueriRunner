@@ -8,7 +8,10 @@ struct HomeView: View {
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)]
 
     private var supported: Bool {
-        RuntimeSupport.isReportedSupported(ProcessInfo.processInfo.operatingSystemVersion)
+        RuntimeSupport.isAccessSupported(
+            ProcessInfo.processInfo.operatingSystemVersion,
+            appGroupAvailable: RuntimeSupport.appGroup != nil
+        )
     }
 
     var body: some View {
@@ -31,7 +34,7 @@ struct HomeView: View {
             Text("端末のカスタマイズツール")
                 .font(.title2.bold())
             VStack(alignment: .leading, spacing: 6) {
-                LabeledContent("対応バージョン", value: RuntimeSupport.allowedVersionRange)
+                LabeledContent("対応バージョン", value: RuntimeSupport.accessVersionRange)
                 LabeledContent("現在のバージョン") {
                     HStack(spacing: 6) {
                         Text(UIDevice.current.systemVersion)
